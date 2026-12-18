@@ -1,6 +1,6 @@
 # Forgotten Sands Recompiled
 
-**Version 1.3.3** - see the [changelog](CHANGELOG.md).
+**Version 1.3.4** - see the [changelog](CHANGELOG.md).
 
 An unofficial native port of **Prince of Persia: The Forgotten Sands** (Xbox 360) for **Windows PC** and **Android**,
 made by static recompilation. The game's Xbox 360 program was translated into native x86-64 and ARM64 code, and the
@@ -114,6 +114,9 @@ game files.
 ## Changelog
 
 The full history is in [CHANGELOG.md](CHANGELOG.md). Latest version:
+
+**1.3.4 (2026-12-18)** - shaders read their settings through 32-bit offsets instead of 64-bit addresses (shared with
+the Android fix for Adreno 6xx / 720 / 730); shaders are translated again once after updating.
 
 **1.3.3 (2026-12-04)** - old saves no longer pile up (they are deleted after each new save is written); longer
 play sessions tested without crashes or memory growth.

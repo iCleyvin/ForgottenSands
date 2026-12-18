@@ -2,6 +2,16 @@
 
 All releases of Forgotten Sands Recompiled (Windows PC). The newest version is at the top.
 
+## 1.3.4 (2026-12-18)
+
+- Changed: the game's shaders read their settings from a normally bound buffer with 32-bit offsets instead of 64-bit
+  memory addresses. This was needed for the Android version on Adreno 6xx / 720 / 730 GPUs (GitHub #5); the PC uses
+  the same code. No visible change; tested on the PC at 60 fps.
+- All shaders are translated again once (the shader cache changed), so the first minutes after updating stutter a
+  little more than usual; the old cache files in `user\shader_cache` are removed.
+- Fixed: a graphics pipeline the driver refused could crash the game; that draw is now skipped and the refusal is
+  written to the log.
+
 ## 1.3.3 (2026-12-04)
 
 - Fixed: every checkpoint left an old save behind (about 1 MB each), so the `user\save` folder kept growing. Old

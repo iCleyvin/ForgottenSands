@@ -3900,10 +3900,10 @@ index eeb193b..22cf05d 100644
 +    };
 +};
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index 9103ca8..7598223 100644
+index 9103ca8..904e846 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
-@@ -1,4575 +1,4908 @@
+@@ -1,4575 +1,4920 @@
 -//
 -// plume
 -//
@@ -12581,17 +12581,23 @@ index 9103ca8..7598223 100644
 +        {
 +            const VkPhysicalDeviceLimits &lim = physicalDeviceProperties.limits;
 +            fprintf(stderr, "[plume] %s: Vulkan %u.%u.%u, driver 0x%X; shaderInt64 %d, bufferDeviceAddress %d, scalarBlockLayout %d, nullDescriptor %d, "
-+                "runtimeDescriptorArray %d, partiallyBound %d, variableDescriptorCount %d, sampledImageUpdateAfterBind %d, textureCompressionBC %d; "
-+                "maxBoundDescriptorSets %u, maxPerStageDescriptorSampledImages %u, maxDescriptorSetSampledImages %u\n",
++                "runtimeDescriptorArray %d, partiallyBound %d, variableDescriptorCount %d, sampledImageUpdateAfterBind %d, textureCompressionBC %d, "
++                "storageBufferArrayDynamicIndexing %d; maxBoundDescriptorSets %u, maxPerStageDescriptorSampledImages %u, "
++                "maxDescriptorSetSampledImages %u, maxPerStageDescriptorStorageBuffers %u\n",
 +                physicalDeviceProperties.deviceName, VK_VERSION_MAJOR(physicalDeviceProperties.apiVersion), VK_VERSION_MINOR(physicalDeviceProperties.apiVersion),
 +                VK_VERSION_PATCH(physicalDeviceProperties.apiVersion), physicalDeviceProperties.driverVersion, int(deviceFeatures.features.shaderInt64),
 +                int(bufferDeviceAddressFeatures.bufferDeviceAddress), int(layoutFeatures.scalarBlockLayout), int(robustnessFeatures.nullDescriptor),
 +                int(indexingFeatures.runtimeDescriptorArray), int(indexingFeatures.descriptorBindingPartiallyBound), int(indexingFeatures.descriptorBindingVariableDescriptorCount),
 +                int(indexingFeatures.descriptorBindingSampledImageUpdateAfterBind), int(deviceFeatures.features.textureCompressionBC),
-+                lim.maxBoundDescriptorSets, lim.maxPerStageDescriptorSampledImages, lim.maxDescriptorSetSampledImages);
++                int(deviceFeatures.features.shaderStorageBufferArrayDynamicIndexing),
++                lim.maxBoundDescriptorSets, lim.maxPerStageDescriptorSampledImages, lim.maxDescriptorSetSampledImages,
++                lim.maxPerStageDescriptorStorageBuffers);
 +#       if defined(__ANDROID__)
 +            std::string missing;
-+            if (!deviceFeatures.features.shaderInt64) missing += " shaderInt64";
++            // Step 45 (GitHub ForgottenSands#5, Adreno 720): shaderInt64 is no longer needed - the shaders read their
++            // constants from an array of storage buffers with 32-bit handles (indexed by a push constant, which
++            // needs shaderStorageBufferArrayDynamicIndexing instead).
++            if (!deviceFeatures.features.shaderStorageBufferArrayDynamicIndexing) missing += " shaderStorageBufferArrayDynamicIndexing";
 +            if (!bufferDeviceAddressFeatures.bufferDeviceAddress) missing += " bufferDeviceAddress";
 +            if (!layoutFeatures.scalarBlockLayout) missing += " scalarBlockLayout";
 +            if (!indexingFeatures.runtimeDescriptorArray) missing += " runtimeDescriptorArray";
@@ -12902,7 +12908,13 @@ index 9103ca8..7598223 100644
 +    }
 +
 +    std::unique_ptr<RenderPipeline> VulkanDevice::createGraphicsPipeline(const RenderGraphicsPipelineDesc &desc) {
-+        return std::make_unique<VulkanGraphicsPipeline>(this, desc);
++        // Forgotten Sands Step 45: a pipeline the driver refused used to come back as an object with a null handle,
++        // and binding it crashed inside the driver (Odin, Adreno 830). Now the caller gets nullptr and can skip it.
++        auto pipeline = std::make_unique<VulkanGraphicsPipeline>(this, desc);
++        if (pipeline->vk == VK_NULL_HANDLE) {
++            return nullptr;
++        }
++        return pipeline;
 +    }
 +
 +    std::unique_ptr<RenderPipeline> VulkanDevice::createRaytracingPipeline(const RenderRaytracingPipelineDesc &desc, const RenderPipeline *previousPipeline) {

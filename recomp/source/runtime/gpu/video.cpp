@@ -833,6 +833,91 @@ struct UploadAllocator
 };
 static UploadAllocator g_uploadAllocators[NUM_FRAMES];
 
+// Step 45 (GitHub ForgottenSands#5, Adreno 720 with Qualcomm's driver: "lacks shaderInt64"): the shaders used to read
+// their constant blocks through 64-bit buffer addresses, which needs shaderInt64. Now the three blocks of a draw are
+// written into one 16 MB storage buffer, bound as descriptor set 4 ("g_ConstantBuffer" in shader_common.h), and the
+// push constants hold their 32-bit byte offsets. Each buffer has its own descriptor set, written once when the buffer
+// is made and never changed (so no update-after-bind is needed). A frame normally fits in the first buffer; when it
+// does not, the next buffer's set is bound and the draw's blocks are written again into it (generation changes).
+// (A first version bound 8 buffers as an indexed array: the Odin's Qualcomm driver refused most pipelines with it.)
+static RenderDescriptorSetBuilder g_constSetBuilder;
+
+struct ConstAllocator
+{
+    static constexpr uint32_t SIZE = 16 * 1024 * 1024;
+    static constexpr uint32_t MAX_BUFFERS = 8; // per frame
+
+    std::unique_ptr<RenderBuffer> buffers[MAX_BUFFERS];
+    std::unique_ptr<RenderDescriptorSet> sets[MAX_BUFFERS];
+    uint8_t* memory[MAX_BUFFERS] = {};
+    uint32_t created = 0;
+    uint32_t index = 0;
+    uint32_t offset = 0;
+    uint32_t generation = 0; // changes when the buffer in use changes: offsets from before are no longer valid
+    bool rebind = false;     // the buffer in use changed: bind its set before the next draw
+
+    void createBuffer()
+    {
+        buffers[created] = g_device->createBuffer(RenderBufferDesc::UploadBuffer(SIZE, RenderBufferFlag::STORAGE | RenderBufferFlag::CONSTANT));
+        memory[created] = reinterpret_cast<uint8_t*>(buffers[created]->map());
+        sets[created] = g_constSetBuilder.create(g_device.get());
+        sets[created]->setBuffer(0, buffers[created].get());
+        created++;
+    }
+
+    void init() { createBuffer(); }
+
+    RenderDescriptorSet* set() const { return sets[index].get(); }
+
+    // Makes sure the next "bytes" (several allocations of at most 0x100 alignment each) fit in the buffer in use;
+    // if not, moves on to the next buffer. Returns true if it moved (the caller must write all its blocks again).
+    bool reserve(uint32_t bytes)
+    {
+        if (AlignUp(offset, 0x100) + bytes <= SIZE)
+            return false;
+        offset = 0;
+        generation++;
+        rebind = true;
+        if (index + 1 < MAX_BUFFERS)
+        {
+            index++;
+            if (index >= created)
+            {
+                createBuffer();
+                LOGFN("[gpu] shader constants: buffer {} added ({} MB this frame)", index, (index + 1) * (SIZE >> 20));
+            }
+        }
+        else
+        {
+            // 128 MB of constants in one frame: never seen. Start over in the first buffer (draws earlier in this
+            // frame may then read later constants).
+            index = 0;
+            static std::atomic<bool> s_logged{false};
+            if (!s_logged.exchange(true))
+                LOGFN_ERROR("[gpu] shader constants: more than {} MB in one frame, reusing the first buffer", MAX_BUFFERS * (SIZE >> 20));
+        }
+        return true;
+    }
+
+    // Returns the byte offset in the buffer in use; out = CPU pointer. Call reserve() first.
+    uint32_t allocate(uint32_t size, uint32_t alignment, uint8_t*& out)
+    {
+        offset = AlignUp(offset, alignment);
+        out = memory[index] + offset;
+        const uint32_t at = offset;
+        offset += size;
+        return at;
+    }
+
+    void reset()
+    {
+        index = 0;
+        offset = 0;
+        generation++;
+    }
+};
+static ConstAllocator g_constAllocators[NUM_FRAMES];
+
 static std::vector<GuestResource*> g_pendingDestroy[NUM_FRAMES];
 static std::vector<std::unique_ptr<RenderTextureView>> g_pendingViews[NUM_FRAMES];
 static std::vector<std::unique_ptr<RenderTexture>> g_pendingTextures[NUM_FRAMES];
@@ -1013,7 +1098,9 @@ static inline void SwapCopy32(void* dst, const uint32_t* src, size_t words)
 }
 static const uint32_t* g_vsConstSrc = g_vertexShaderConstants;
 static const uint32_t* g_psConstSrc = g_pixelShaderConstants;
-static uint64_t g_lastConstAddresses[3]; // constant block addresses of the draw PrepareDraw set up last
+static uint32_t g_lastConstAddresses[3]; // constant block offsets of the draw PrepareDraw set up last (Step 45: 32-bit)
+static const uint8_t* g_lastVsConstMem = nullptr;     // Step 45: CPU copies of that draw's vertex / shared blocks
+static const uint8_t* g_lastSharedConstMem = nullptr;
 static uint32_t g_lastPsConstBytes = 0;
 static void MaterializeConstants() // before anything writes into the arrays
 {
@@ -2791,6 +2878,8 @@ static void SetGlobalBindings()
     commandList->setGraphicsDescriptorSet(g_textureDescriptorSet.get(), 1);
     commandList->setGraphicsDescriptorSet(g_textureDescriptorSet.get(), 2);
     commandList->setGraphicsDescriptorSet(g_samplerDescriptorSet.get(), 3);
+    commandList->setGraphicsDescriptorSet(g_constAllocators[g_frame].set(), 4); // Step 45
+    g_constAllocators[g_frame].rebind = false;
 }
 
 // Step 35: viewport / scissor / vertex and index buffer bindings are only sent when they change (they are
@@ -2988,6 +3077,7 @@ static void BeginFrame()
     g_pendingTextures[g_frame].clear();
     g_pendingBuffers[g_frame].clear();
     g_uploadAllocators[g_frame].reset();
+    g_constAllocators[g_frame].reset();
     g_uploadEpoch++;
 
     g_commandLists[g_frame]->begin();
@@ -4050,9 +4140,17 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
     for (uint32_t i = 0; i < SAMPLER_RESERVED_COUNT; i++)
         g_samplerDescriptorSet->setSampler(i, g_reservedSamplers[i].get());
 
+    // Step 45: set 4 = the shader constant buffers (ConstAllocator; register(t0, space4) in shader_common.h).
+    g_constSetBuilder.begin();
+    g_constSetBuilder.addByteAddressBuffer(0, 1);
+    g_constSetBuilder.end();
+    layoutBuilder.addDescriptorSet(g_constSetBuilder);
+
     layoutBuilder.addPushConstant(0, 4, 24, RenderShaderStageFlag::VERTEX | RenderShaderStageFlag::PIXEL);
     layoutBuilder.end();
     g_pipelineLayout = layoutBuilder.create(g_device.get());
+    for (auto& consts : g_constAllocators)
+        consts.init();
 
     g_zeroVertexBuffer = g_device->createBuffer(RenderBufferDesc::VertexBuffer(256, RenderHeapType::UPLOAD));
     memset(g_zeroVertexBuffer->map(), 0, 256);
@@ -4511,17 +4609,32 @@ static bool TryStartAsyncCompile()
 static std::mutex g_shaderFilesMutex;
 static std::unordered_map<std::string, std::string> g_shaderFiles; // file name -> contents
 static std::atomic<bool> g_shaderFilesReady{false};
+#define SHADER_CACHE_PREFIX "v9_" // Step 45 (was v7_; v8_ = a test build only): change it whenever the translated SPIR-V changes
 static void PreloadShaderCache()
 {
     std::thread([]
     {
         std::error_code ec;
-        size_t files = 0, bytes = 0;
+        size_t files = 0, bytes = 0, oldFiles = 0;
+        std::vector<std::filesystem::path> old;
         for (auto& e : std::filesystem::directory_iterator(ShaderCacheDir(), ec))
         {
             const auto ext = e.path().extension().string();
             if (ext != ".spv" && ext != ".mask" && ext != ".hlsl")
                 continue;
+            // Step 45: SPIR-V of an older translator version is never used again; remove it instead of loading it
+            // (the cache would otherwise keep both, ~165 MB each on a phone). Names: [bk3]v<N>_<hash>.spv/.mask.
+            if (ext != ".hlsl")
+            {
+                std::string name = e.path().filename().string();
+                if (name.rfind("bk3", 0) == 0)
+                    name.erase(0, 3);
+                if (name.size() > 1 && name[0] == 'v' && isdigit(uint8_t(name[1])) && name.rfind(SHADER_CACHE_PREFIX, 0) != 0)
+                {
+                    old.push_back(e.path());
+                    continue;
+                }
+            }
             std::ifstream f(e.path(), std::ios::binary);
             if (!f) continue;
             std::string data((std::istreambuf_iterator<char>(f)), {});
@@ -4530,7 +4643,11 @@ static void PreloadShaderCache()
             g_shaderFiles.emplace(e.path().filename().string(), std::move(data));
         }
         g_shaderFilesReady = true;
-        LOGFN("[gpu] shader cache preloaded: {} files, {:.1f} MB", files, bytes / 1048576.0);
+        for (auto& p : old)
+            if (std::filesystem::remove(p, ec))
+                oldFiles++;
+        LOGFN("[gpu] shader cache preloaded: {} files, {:.1f} MB{}", files, bytes / 1048576.0,
+            oldFiles ? fmt::format(" ({} files of an older version removed)", oldFiles) : std::string());
     }).detach();
 }
 static bool ReadShaderCacheFile(const std::filesystem::path& path, std::string& out)
@@ -4584,8 +4701,9 @@ static void BuildShaderData(HostShader* host, const uint8_t* container, uint32_t
     // converts to bright green squares. Those are drawn black instead (patched HLSL, own cache name).
     const bool isBinkYuv = pixel && std::string_view(reinterpret_cast<const char*>(container), size).find("BinkY_Sampler") != std::string_view::npos;
     // "v2": translator change (plain float vertex inputs, per-location half swap). Old cache files are left alone.
-    const auto spvPath = dir / fmt::format("{}v7_{:016X}.spv", isBinkYuv ? "bk3" : "", hash);
-    const auto metaPath = dir / fmt::format("{}v7_{:016X}.mask", isBinkYuv ? "bk3" : "", hash);
+    // "v9" (Step 45): constants read through 32-bit offsets instead of 64-bit addresses (SHADER_CACHE_PREFIX).
+    const auto spvPath = dir / fmt::format("{}" SHADER_CACHE_PREFIX "{:016X}.spv", isBinkYuv ? "bk3" : "", hash);
+    const auto metaPath = dir / fmt::format("{}" SHADER_CACHE_PREFIX "{:016X}.mask", isBinkYuv ? "bk3" : "", hash);
 
     std::vector<uint8_t> spirv;
     {
@@ -5298,6 +5416,18 @@ static RenderPipeline* GetPipeline(const PipelineState& state)
     auto& pipeline = g_pipelines[hash];
     if (pipeline != nullptr)
         return pipeline.get();
+    // Step 45: a pipeline the driver refused (plume returns nullptr) is not tried again; its draws are skipped
+    // (it used to be bound with a null handle and crashed in the driver).
+    static std::unordered_set<XXH64_hash_t> s_failed;
+    if (s_failed.count(hash))
+        return nullptr;
+    auto refused = [&](const char* how)
+    {
+        s_failed.insert(hash);
+        LOGFN_ERROR("[gpu] pipeline {:016X} REFUSED by the driver ({}): vs {:016X} ps {:016X} - its draws are skipped", hash, how,
+            state.vertexShader->hash, state.pixelShader ? state.pixelShader->hash : 0);
+        return nullptr;
+    };
     static const int s_testDelayMs = [] { const char* e = getenv("FS_TEST_PIPELINE_DELAY_MS"); return e ? atoi(e) : 0; }();
     if (auto it = g_pipelineJobs.find(hash); it != g_pipelineJobs.end())
     {
@@ -5306,6 +5436,11 @@ static RenderPipeline* GetPipeline(const PipelineState& state)
         {
             g_framePendingCompiles++;
             return nullptr;
+        }
+        if (!it->second->result)
+        {
+            g_pipelineJobs.erase(it);
+            return refused("background");
         }
         pipeline = std::move(it->second->result);
         LOG_FIRST(300, "[gpu] pipeline {:016X} built in the background in {:.1f} ms (vs {:016X} ps {:016X}, {} pipelines)", hash, it->second->ms, state.vertexShader->hash,
@@ -5393,6 +5528,8 @@ static RenderPipeline* GetPipeline(const PipelineState& state)
         {
             pipeline = std::move(job->result);
             g_pipelineJobs.erase(hash);
+            if (!pipeline)
+                return refused("background");
             return pipeline.get();
         }
         g_framePendingCompiles++;
@@ -5402,6 +5539,8 @@ static RenderPipeline* GetPipeline(const PipelineState& state)
     const auto t0 = std::chrono::steady_clock::now();
     if (s_testDelayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(s_testDelayMs));
     pipeline = g_device->createGraphicsPipeline(desc);
+    if (!pipeline)
+        return refused("render thread");
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     static double s_totalMs = 0; s_totalMs += ms;
     g_phaseUs[PH_PIPELINE] += ms * 1000.0;
@@ -6340,13 +6479,17 @@ static bool PrepareDraw(uint32_t primitiveType, const uint8_t* upStrideOverride 
     }
 
     // Constants (always re-uploaded; cheap compared to the bring-up risk of stale state)
-    auto& upload = g_uploadAllocators[g_frame];
+    auto& consts = g_constAllocators[g_frame]; // Step 45: own buffers, 32-bit handles (no shaderInt64)
     // Step 35: the previous draw's upload is reused when the constants did not change (byte-swapping 7 KB per
     // draw cost ~3% of the render thread). Same upload allocator generation only.
-    static uint64_t s_constEpoch = ~0ull, s_vsAddr = 0, s_psAddr = 0;
+    static uint64_t s_constEpoch = ~0ull;
+    static uint32_t s_constGen = ~0u;
+    static uint32_t s_vsAddr = 0, s_psAddr = 0;
     static uint32_t s_lastVs[std::size(g_vertexShaderConstants)], s_lastPs[std::size(g_pixelShaderConstants)];
     static uint32_t s_lastVsBytes = 0, s_lastPsBytes = 0;
-    const bool sameEpoch = s_constEpoch == g_uploadEpoch;
+    // Step 45: all three blocks of a draw must be in the same buffer; moving to another buffer writes them all again.
+    consts.reserve(uint32_t(sizeof(g_vertexShaderConstants) + sizeof(g_pixelShaderConstants) + sizeof(g_sharedConstants)) + 3 * 0x100);
+    const bool sameEpoch = s_constEpoch == g_uploadEpoch && s_constGen == consts.generation;
     // Debug (the tester's stair-wall flicker): the world shader 71C0B0FB reads its UV transform from c51/c52; report a
     // draw whose c51 row is zero while c52 is not (the texture smears along the wall).
     if (state.vertexShader && uint32_t(state.vertexShader->hash >> 32) == 0x71C0B0FB)
@@ -6393,24 +6536,33 @@ static bool PrepareDraw(uint32_t primitiveType, const uint8_t* upStrideOverride 
     const uint32_t psBytes = ps && ps->constantBytes ? ps->constantBytes : uint32_t(sizeof(g_pixelShaderConstants));
     if (!sameEpoch || vsBytes > s_lastVsBytes || memcmp(s_lastVs, g_vsConstSrc, vsBytes) != 0)
     {
-        UploadAllocation vs = upload.allocate(sizeof(g_vertexShaderConstants), 0x100);
-        SwapCopy32(vs.memory, g_vsConstSrc, vsBytes / 4);
+        uint8_t* vsMem;
+        s_vsAddr = consts.allocate(sizeof(g_vertexShaderConstants), 0x100, vsMem);
+        SwapCopy32(vsMem, g_vsConstSrc, vsBytes / 4);
         memcpy(s_lastVs, g_vsConstSrc, vsBytes);
         s_lastVsBytes = vsBytes;
-        s_vsAddr = vs.deviceAddress;
     }
     if (!sameEpoch || psBytes > s_lastPsBytes || memcmp(s_lastPs, g_psConstSrc, psBytes) != 0)
     {
-        UploadAllocation psc = upload.allocate(sizeof(g_pixelShaderConstants), 0x100);
-        SwapCopy32(psc.memory, g_psConstSrc, psBytes / 4);
+        uint8_t* psMem;
+        s_psAddr = consts.allocate(sizeof(g_pixelShaderConstants), 0x100, psMem);
+        SwapCopy32(psMem, g_psConstSrc, psBytes / 4);
         memcpy(s_lastPs, g_psConstSrc, psBytes);
         s_lastPsBytes = psBytes;
-        s_psAddr = psc.deviceAddress;
     }
     s_constEpoch = g_uploadEpoch;
-    UploadAllocation shared = upload.allocate(sizeof(g_sharedConstants), 0x100);
-    memcpy(shared.memory, &g_sharedConstants, sizeof(g_sharedConstants));
-    uint64_t addresses[3] = { s_vsAddr, s_psAddr, shared.deviceAddress };
+    s_constGen = consts.generation;
+    uint8_t* sharedMem;
+    const uint32_t sharedAddr = consts.allocate(sizeof(g_sharedConstants), 0x100, sharedMem);
+    memcpy(sharedMem, &g_sharedConstants, sizeof(g_sharedConstants));
+    g_lastVsConstMem = consts.memory[consts.index] + s_vsAddr; // (FlashSetCx, if it has to move to a new buffer)
+    g_lastSharedConstMem = sharedMem;
+    if (consts.rebind)
+    {
+        commandList->setGraphicsDescriptorSet(consts.set(), 4);
+        consts.rebind = false;
+    }
+    uint32_t addresses[3] = { s_vsAddr, s_psAddr, sharedAddr };
     commandList->setGraphicsPushConstants(0, addresses, 0, sizeof(addresses));
     memcpy(g_lastConstAddresses, addresses, sizeof(addresses)); // (FlashSetCx)
     g_lastPsConstBytes = psBytes;
@@ -9130,13 +9282,33 @@ namespace
     // positions were blended - the tester's recording: the dialog dims the screen in visible steps.)
     void FlashSetCx(const float* cx)
     {
-        auto& upload = g_uploadAllocators[g_frame];
-        UploadAllocation psc = upload.allocate(sizeof(g_pixelShaderConstants), 0x100);
+        auto& consts = g_constAllocators[g_frame]; // Step 45: offsets in the bound constant buffer
+        if (consts.reserve(uint32_t(sizeof(g_vertexShaderConstants) + sizeof(g_pixelShaderConstants) + sizeof(g_sharedConstants)) + 3 * 0x100)
+            && g_lastVsConstMem && g_lastSharedConstMem)
+        {
+            // Moved to a new buffer: the draw's vertex and shared blocks must be in it too (the old buffer stays
+            // valid for this frame, so they are copied from there).
+            uint8_t* vsMem;
+            uint8_t* sharedMem;
+            g_lastConstAddresses[0] = consts.allocate(sizeof(g_vertexShaderConstants), 0x100, vsMem);
+            memcpy(vsMem, g_lastVsConstMem, sizeof(g_vertexShaderConstants));
+            g_lastConstAddresses[2] = consts.allocate(sizeof(g_sharedConstants), 0x100, sharedMem);
+            memcpy(sharedMem, g_lastSharedConstMem, sizeof(g_sharedConstants));
+            g_lastVsConstMem = vsMem;
+            g_lastSharedConstMem = sharedMem;
+        }
+        uint8_t* pscMem;
+        const uint32_t pscAddr = consts.allocate(sizeof(g_pixelShaderConstants), 0x100, pscMem);
         const uint32_t bytes = std::max<uint32_t>(32, std::min<uint32_t>(g_lastPsConstBytes ? g_lastPsConstBytes : uint32_t(sizeof(g_pixelShaderConstants)), uint32_t(sizeof(g_pixelShaderConstants))));
         for (size_t k = 8; k < bytes / 4; k++)
-            reinterpret_cast<uint32_t*>(psc.memory)[k] = ByteSwap(g_psConstSrc[k]);
-        memcpy(psc.memory, cx, 32);
-        uint64_t addresses[3] = { g_lastConstAddresses[0], psc.deviceAddress, g_lastConstAddresses[2] };
+            reinterpret_cast<uint32_t*>(pscMem)[k] = ByteSwap(g_psConstSrc[k]);
+        memcpy(pscMem, cx, 32);
+        if (consts.rebind)
+        {
+            g_commandLists[g_frame]->setGraphicsDescriptorSet(consts.set(), 4);
+            consts.rebind = false;
+        }
+        uint32_t addresses[3] = { g_lastConstAddresses[0], pscAddr, g_lastConstAddresses[2] };
         g_commandLists[g_frame]->setGraphicsPushConstants(0, addresses, 0, sizeof(addresses));
     }
 

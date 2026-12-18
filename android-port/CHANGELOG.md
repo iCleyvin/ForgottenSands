@@ -2,6 +2,18 @@
 
 All releases of Forgotten Sands Android Recomp. The newest version is at the top.
 
+## 1.4.8 (2026-12-18)
+
+- Fixed: the game could not start on phones whose Qualcomm driver lacks 64-bit shader integers - Adreno 6xx, Adreno
+  720 (for example Snapdragon 7 Gen 3) and Adreno 730 (Snapdragon 8 Gen 1 / 8+ Gen 1). It stopped with "lacks Vulkan
+  features the game needs: shaderInt64" (reported on GitHub, #5). The game's shaders read their settings through
+  64-bit memory addresses; they now read them from a normally bound buffer with 32-bit offsets, so these GPUs no
+  longer need a custom Turnip driver. Not yet tested by us on those GPUs (checked on the AYN Odin 3 and on the PC).
+- All shaders are translated again once (the shader cache changed), so the first minutes after updating stutter a
+  little more than usual; the old cache files are removed.
+- Fixed: a graphics pipeline the driver refused could crash the game; that draw is now skipped and the refusal is
+  written to the log.
+
 ## 1.4.7 (2026-12-04)
 
 - Fixed: every checkpoint left an old save behind (about 1 MB each), so the save folder kept growing. Old saves are

@@ -1,8 +1,8 @@
 diff --git a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
-index 1c74034..d938cfa 100644
+index 1c74034..40542e7 100644
 --- a/XenosRecomp/shader_common.h
 +++ b/XenosRecomp/shader_common.h
-@@ -1,222 +1,224 @@
+@@ -1,222 +1,238 @@
 -#ifndef SHADER_COMMON_H_INCLUDED
 -#define SHADER_COMMON_H_INCLUDED
 -
@@ -244,20 +244,33 @@ index 1c74034..d938cfa 100644
 +
 +#ifdef __spirv__
 +
++// Forgotten Sands Step 45 (GitHub ForgottenSands#5, Adreno 720): the constant blocks used to be read through 64-bit
++// buffer addresses (vk::RawBufferLoad), which needs shaderInt64 - missing in Qualcomm's drivers for Adreno 6xx / 720 /
++// 730. Now the three blocks of a draw sit in one storage buffer the runtime binds as descriptor set 4, and the push
++// constants hold their 32-bit byte offsets in it, so the expressions the translator writes
++// ("g_PushConstants.SharedConstants + 256") work unchanged. One plain buffer, no array (an indexed array of storage
++// buffers made the Odin's Qualcomm driver refuse most pipelines).
 +struct PushConstants
 +{
-+    uint64_t VertexShaderConstants;
-+    uint64_t PixelShaderConstants;
-+    uint64_t SharedConstants;
++    uint VertexShaderConstants;
++    uint PixelShaderConstants;
++    uint SharedConstants;
 +};
 +
 +[[vk::push_constant]] ConstantBuffer<PushConstants> g_PushConstants;
 +
-+#define g_Booleans                 vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 256)
-+#define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 260)
-+#define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 264)
-+#define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 272)
-+#define g_ResScale                 vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 276, 4)
++ByteAddressBuffer g_ConstantBuffer : register(t0, space4);
++
++template<typename T> T FsConstLoad(uint offset)
++{
++    return g_ConstantBuffer.Load<T>(offset);
++}
++
++#define g_Booleans                 FsConstLoad<uint>(g_PushConstants.SharedConstants + 256)
++#define g_SwappedTexcoords         FsConstLoad<uint>(g_PushConstants.SharedConstants + 260)
++#define g_HalfPixelOffset          FsConstLoad<float2>(g_PushConstants.SharedConstants + 264)
++#define g_AlphaThreshold           FsConstLoad<float>(g_PushConstants.SharedConstants + 272)
++#define g_ResScale                 FsConstLoad<float2>(g_PushConstants.SharedConstants + 276)
 +
 +[[vk::constant_id(0)]] const uint g_SpecConstants = 0;
 +
@@ -406,7 +419,8 @@ index 1c74034..d938cfa 100644
 +
 +float4 tfetchTexcoord(uint swappedTexcoords, float4 value, uint semanticIndex)
 +{
-+    return (swappedTexcoords & (1ull << semanticIndex)) != 0 ? value.yxwz : value;
++    // Step 45: 1u, not 1ull (a 64-bit literal made every vertex shader need shaderInt64; semanticIndex is 0-15).
++    return (swappedTexcoords & (1u << semanticIndex)) != 0 ? value.yxwz : value;
 +}
 +
 +float4 cube(float4 value, inout CubeMapData cubeMapData)
@@ -450,10 +464,10 @@ index 1c74034..d938cfa 100644
 +
 +#endif
 diff --git a/XenosRecomp/shader_recompiler.cpp b/XenosRecomp/shader_recompiler.cpp
-index 698a418..a50e6f2 100644
+index 698a418..c43d1de 100644
 --- a/XenosRecomp/shader_recompiler.cpp
 +++ b/XenosRecomp/shader_recompiler.cpp
-@@ -1,1888 +1,1908 @@
+@@ -1,1888 +1,1910 @@
 -#include "shader_recompiler.h"
 -#include "shader_common.h"
 -
@@ -3518,12 +3532,14 @@ index 698a418..a50e6f2 100644
 +            {
 +                uint32_t tailCount = (isPixelShader ? 224 : 256) - constantInfo->registerIndex;
 +
-+                println("#define {}(INDEX) select((INDEX) < {}, vk::RawBufferLoad<float4>(g_PushConstants.{}ShaderConstants + ({} + min(INDEX, {})) * 16, 0x10), 0.0)",
++                // Forgotten Sands Step 45: FsConstLoad (32-bit handle, shader_common.h) instead of vk::RawBufferLoad
++                // (64-bit address, needs shaderInt64). The text after "Constants + " is read back by the runtime.
++                println("#define {}(INDEX) select((INDEX) < {}, FsConstLoad<float4>(g_PushConstants.{}ShaderConstants + ({} + min(INDEX, {})) * 16), 0.0)",
 +                    constantName, tailCount, shaderName, constantInfo->registerIndex.get(), tailCount - 1);
 +            }
 +            else
 +            {
-+                println("#define {} vk::RawBufferLoad<float4>(g_PushConstants.{}ShaderConstants + {}, 0x10)",
++                println("#define {} FsConstLoad<float4>(g_PushConstants.{}ShaderConstants + {})",
 +                    constantName, shaderName, constantInfo->registerIndex * 16);
 +            }
 +            
@@ -3537,11 +3553,11 @@ index 698a418..a50e6f2 100644
 +        {
 +            for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
 +            {
-+                println("#define {}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
++                println("#define {}_Texture{}DescriptorIndex FsConstLoad<uint>(g_PushConstants.SharedConstants + {})",
 +                    constantName, TEXTURE_DIMENSIONS[j], j * 64 + constantInfo->registerIndex * 4);
 +            }
 +
-+            println("#define {}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
++            println("#define {}_SamplerDescriptorIndex FsConstLoad<uint>(g_PushConstants.SharedConstants + {})",
 +                constantName, std::size(TEXTURE_DIMENSIONS) * 64 + constantInfo->registerIndex * 4);
 +
 +            samplers.emplace(constantInfo->registerIndex, constantName);
