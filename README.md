@@ -13,7 +13,7 @@ Entertainment.
 
 | You have | You want to play on | Get | Newest release |
 |---|---|---|---|
-| The **Xbox 360 disc** (as a disc image, .iso) | Windows PC | [PC Port](pc-port) - native port, made by static recompilation | <!-- latest:pc -->[1.3.3](https://github.com/retrogameworld/ForgottenSands/releases/tag/v1.3.3)<!-- /latest --> |
+| The **Xbox 360 disc** (as a disc image, .iso) | Windows PC | [PC Port](pc-port) - native port, made by static recompilation | <!-- latest:pc -->[1.3.4](https://github.com/retrogameworld/ForgottenSands/releases/tag/pc-v1.3.4)<!-- /latest --> |
 | The **Xbox 360 disc** (as a disc image, .iso) | Android | [Android Port](android-port) - the same native port for 64-bit ARM | <!-- latest:android -->[1.4.8](https://github.com/retrogameworld/ForgottenSands/releases/tag/android-v1.4.8)<!-- /latest --> |
 | The **PC game** (2010 PC release) | Windows PC (also Wine / Proton) | [PC Fix](pc-fix) - one `xinput1_3.dll` next to the game | <!-- latest:pcfix -->[1.0.1](https://github.com/retrogameworld/ForgottenSands/releases/tag/pcfix-v1.0.1)<!-- /latest --> |
 | The **PC game** (2010 PC release) | Android (made for the AYN Odin 3) | [Odin Winlator](odin-winlator) - a ready-made Winlator for the game, PC Fix inside | <!-- latest:odin -->[1.0.65](https://github.com/retrogameworld/ForgottenSands/releases/tag/odin-v1.0.65)<!-- /latest --> |
