@@ -211,6 +211,8 @@ struct GuestTexture : GuestResource
     bool gpuWritten = false;
     uint64_t contentHash = 0;          // level 0 bytes in the game's memory when last uploaded
     uint64_t checkedFrame = ~0ull;     // frame the content was last compared
+    uint64_t mipHash = 0;              // mip levels 1 and up in the game's memory when last uploaded (0: none yet)
+    uint64_t mipCheckFrame = 0;        // frame they are compared again
     uint64_t hdFrame = 0;
     bool resolveAlias = false;         // Step 35b: its memory is a GPU resolve target's: drawn from that, never uploaded              // Step 35: frame of the last 4K movie plane upload (MovieHdUpload); 0 = none
     uint32_t stableFrames = 0;         // frames in a row the content was unchanged (Step 35: cheaper checks)
@@ -1263,13 +1265,13 @@ static uint32_t Expand(uint32_t v, uint32_t bits) { return bits == 0 ? 0 : (v * 
 
 // Converts one guest-written level (pitch = guestPitch bytes per block row) into tightly packed host rows.
 static void ConvertLevelToHost(const FormatInfo& f, const uint8_t* src, uint32_t guestPitch, uint32_t blocksW, uint32_t blocksH,
-    uint8_t* dst, uint32_t dstPitch)
+    uint8_t* dst, uint32_t dstPitch, uint32_t srcX = 0, uint32_t srcY = 0, uint32_t storedBlocksW = 0) // srcX/srcY: first block (packed mips)
 {
     const uint32_t bpb = f.bytesPerBlock;
     std::vector<uint8_t> row(blocksW * bpb);
 
     uint32_t log2Bpp = std::countr_zero(bpb);
-    uint32_t alignedWidth = AlignUp(blocksW, 32);
+    uint32_t alignedWidth = AlignUp(std::max(blocksW, storedBlocksW), 32);
 
     for (uint32_t y = 0; y < blocksH; y++)
     {
@@ -1277,13 +1279,13 @@ static void ConvertLevelToHost(const FormatInfo& f, const uint8_t* src, uint32_t
         {
             for (uint32_t x = 0; x < blocksW; x++)
             {
-                uint32_t index = TiledOffset2D(x, y, alignedWidth, log2Bpp);
+                uint32_t index = TiledOffset2D(srcX + x, srcY + y, alignedWidth, log2Bpp);
                 memcpy(row.data() + x * bpb, src + size_t(index) * bpb, bpb);
             }
         }
         else
         {
-            memcpy(row.data(), src + size_t(y) * guestPitch, row.size());
+            memcpy(row.data(), src + size_t(srcY + y) * guestPitch + size_t(srcX) * bpb, row.size());
         }
 
         EndianSwap(row.data(), row.size(), f.endian);
@@ -1324,7 +1326,6 @@ static bool NeedsBcUnpack(RenderFormat format)
         && (format == RenderFormat::BC1_UNORM || format == RenderFormat::BC2_UNORM || format == RenderFormat::BC3_UNORM);
 }
 static RenderFormat DeviceFormat(RenderFormat format) { return NeedsBcUnpack(format) ? RenderFormat::R8G8B8A8_UNORM : format; }
-
 static void UpdateTextureView(GuestTexture* texture, uint32_t levels)
 {
     if (levels == 0)
@@ -1638,7 +1639,12 @@ struct TextureFetch
 {
     uint32_t dword[6];
     uint32_t Base() const { return dword[1] & 0xFFFFF000; }
-    uint32_t MipBase() const { return dword[5] & 0xFFFFF000; }
+    // The game keeps a physical address here (the GPU's), but a virtual one in Base(): use the same window of memory.
+    uint32_t MipBase() const { const uint32_t mip = dword[5] & 0xFFFFF000; return mip != 0 && mip < 0x20000000 ? mip | (Base() & 0xE0000000) : mip; }
+    uint32_t MipMax() const { return (dword[4] >> 6) & 0xF; }
+    bool PackedMips() const { return (dword[5] >> 11) & 1; }
+    // Mip levels the game has in memory, level 0 included.
+    uint32_t Levels() const { return Dimension() == 1 && MipBase() != 0 ? MipMax() + 1 : 1; }
     uint32_t GpuFormat() const { return dword[1] & 0x3F; }
     uint32_t Endian() const { return (dword[1] >> 6) & 3; }
     bool Tiled() const { return (dword[0] >> 31) & 1; }
@@ -1708,6 +1714,101 @@ static void SwapPadPictureLetters(const GuestTexture* texture, const FormatInfo&
     LOG_FIRST(3, "[padpic] Control Scheme picture: button letters exchanged for the Odin layout");
 }
 
+// Where a mip level (1 and up) of a 2D texture is in the game's memory. Levels follow each other from the mip base, each
+// with power-of-two sizes, 32x32-block and 4 KB alignment. With packed mips the levels whose short side is 16 texels or
+// less share one 32x32-block tile.
+struct GuestMipPlace { uint32_t offset, pitchBlocks, xBlocks, yBlocks; };
+static GuestMipPlace FindGuestMip(const TextureFetch& tf, const FormatInfo& f, uint32_t level)
+{
+    const uint32_t log2W = std::bit_width(tf.Width() - 1), log2H = std::bit_width(tf.Height() - 1), log2Short = std::min(log2W, log2H);
+    const uint32_t firstPacked = !tf.PackedMips() ? UINT32_MAX : log2Short > 4 ? log2Short - 4 : 0;
+    auto pitchOf = [&](uint32_t l) { return AlignUp((std::max(1u, (1u << log2W) >> l) + f.blockSize - 1) / f.blockSize, 32); };
+    GuestMipPlace place{};
+    const uint32_t stored = std::min(level, std::max(1u, firstPacked));
+    for (uint32_t l = 1; l < stored; l++)
+        place.offset += AlignUp(pitchOf(l) * AlignUp((std::max(1u, (1u << log2H) >> l) + f.blockSize - 1) / f.blockSize, 32) * f.bytesPerBlock, 4096);
+    place.pitchBlocks = pitchOf(stored);
+    if (level >= firstPacked)
+    {
+        const uint32_t packed = level - firstPacked;
+        const bool wide = log2W > log2H;
+        const uint32_t along = packed < 3 ? 16u >> packed : (1u << (std::max(log2W, log2H) - firstPacked)) >> (packed - 2);
+        ((packed < 3) == wide ? place.yBlocks : place.xBlocks) = along / f.blockSize;
+    }
+    return place;
+}
+
+// Mip levels 1 and up of a shadow texture, from the game's memory. FS_CHECK_MIPS=1 logs how far each level's mean colour
+// is from level 0's (a wrong address or layout gives large numbers).
+// The game often fills them after level 0, so they are compared on their own: every 8th frame while they are empty or the
+// texture is new, then every 128th. Until then only level 0 is visible.
+static void UploadShadowMips(GuestTexture* texture)
+{
+    const uint64_t frame = g_presentedFrames.load();
+    const FormatInfo& f = texture->format;
+    const TextureFetch tf = ReadTextureFetch(texture->reserved14);
+    if (tf.MipBase() == 0 || tf.Levels() < texture->levels)
+        return;
+    const uint32_t last = texture->levels - 1;
+    const GuestMipPlace end = FindGuestMip(tf, f, last);
+    const uint64_t bytes = end.offset + uint64_t(end.pitchBlocks) * 32 * f.bytesPerBlock; // (the last level is never taller than one tile)
+    if (tf.MipBase() + bytes > 0x100000000ull)
+        return;
+    const uint8_t* source = G2H<uint8_t>(tf.MipBase());
+    const bool empty = source[0] == 0 && memcmp(source, source + 1, size_t(bytes) - 1) == 0;
+    const uint64_t hash = empty ? 0 : XXH3_64bits_withSeed(source, size_t(bytes), tf.MipBase()) | 1;
+    const bool changed = hash != texture->mipHash;
+    texture->mipCheckFrame = frame + (empty || changed || texture->stableFrames < 60 ? 8 : 128);
+    if (empty || !changed)
+        return;
+    texture->mipHash = hash;
+    static const bool s_check = getenv("FS_CHECK_MIPS") != nullptr;
+    auto mean = [&](const std::vector<uint8_t>& data)
+    {
+        std::array<double, 4> sum{};
+        if (f.host != RenderFormat::BC1_UNORM && f.host != RenderFormat::BC2_UNORM && f.host != RenderFormat::BC3_UNORM)
+        {
+            for (size_t i = 0; i < data.size(); i++) sum[i & 3] += data[i];
+            for (auto& v : sum) v /= double(data.size()) / 4;
+            return sum;
+        }
+        const size_t bpb = HostBytesPerBlock(f);
+        for (size_t i = 0; i + bpb <= data.size(); i += bpb)
+        {
+            uint32_t texels[16];
+            bc_unpack::ColorBlock(data.data() + i + bpb - 8, f.host == RenderFormat::BC1_UNORM, texels);
+            for (uint32_t t : texels) for (int c = 0; c < 3; c++) sum[c] += (t >> (c * 8)) & 0xFF;
+        }
+        for (auto& v : sum) v /= double(data.size() / bpb) * 16;
+        return sum;
+    };
+    const auto mean0 = s_check ? mean(texture->hostCopy) : std::array<double, 4>{};
+    std::string report;
+    for (uint32_t level = 1; level < texture->levels; level++)
+    {
+        const uint32_t w = MipDim(texture->width, level), h = MipDim(texture->height, level);
+        const uint32_t blocksW = (w + f.blockSize - 1) / f.blockSize, blocksH = (h + f.blockSize - 1) / f.blockSize;
+        const GuestMipPlace place = FindGuestMip(tf, f, level);
+        if (uint64_t(tf.MipBase()) + place.offset + uint64_t(place.pitchBlocks) * f.bytesPerBlock * AlignUp(place.yBlocks + blocksH, 32) > 0x100000000ull)
+            return;
+        const uint32_t hostPitch = blocksW * HostBytesPerBlock(f);
+        std::vector<uint8_t> host(size_t(hostPitch) * blocksH);
+        ConvertLevelToHost(f, G2H(tf.MipBase() + place.offset), place.pitchBlocks * f.bytesPerBlock, blocksW, blocksH, host.data(), hostPitch, place.xBlocks, place.yBlocks, place.pitchBlocks);
+        UploadSubresource(texture->texture.get(), f.host, level, 0, w, h, 1, f.blockSize, HostBytesPerBlock(f), host.data(), hostPitch);
+        MarkLevelUploaded(texture, level);
+        if (s_check)
+        {
+            const auto m = mean(host);
+            double d = 0;
+            for (int c = 0; c < 4; c++) d = std::max(d, std::abs(m[c] - mean0[c]));
+            report += fmt::format(" {:.0f}", d);
+        }
+    }
+    if (s_check)
+        LOGFN("[mips] {}x{} gpu format {} tiled {} packed {} lod bias {} levels {}: mean colour differs by{}", texture->width, texture->height, tf.GpuFormat(), tf.Tiled(), tf.PackedMips(),
+            (int32_t(tf.dword[4] << 10) >> 22) / 32.0, texture->levels, report);
+}
+
 // Level 0 of a shadow texture from the game's memory (untile, endian swap, format expansion).
 static void UploadShadowTexture(GuestTexture* texture)
 {
@@ -1748,7 +1849,8 @@ static void UploadShadowTexture(GuestTexture* texture)
     }
     const uint32_t hostPitch = blocksW * HostBytesPerBlock(f);
     std::vector<uint8_t> host(size_t(hostPitch) * blocksH);
-    ConvertLevelToHost(f, G2H(tf.Base()), pitchBlocks * f.bytesPerBlock, blocksW, blocksH, host.data(), hostPitch);
+    const GuestMipPlace place = tf.Dimension() == 1 && tf.PackedMips() ? FindGuestMip(tf, f, 0) : GuestMipPlace{}; // (up to 16 texels: inside a tile)
+    ConvertLevelToHost(f, G2H(tf.Base()), pitchBlocks * f.bytesPerBlock, blocksW, blocksH, host.data(), hostPitch, place.xBlocks, place.yBlocks, pitchBlocks);
     SwapPadPictureLetters(texture, f, host.data(), hostPitch, blocksW, blocksH);
 
     // The game's movie player (Bink) fills these textures partly with the CPU and partly with GPU copies
@@ -1797,13 +1899,16 @@ static void UploadShadowTexture(GuestTexture* texture)
     }
     texture->hostCopy = std::move(host);
     MarkLevelUploaded(texture, 0);
+    if (texture->levels > 1)
+        UploadShadowMips(texture);
 }
 
 static GuestTexture* CreateShadowTexture(uint32_t header)
 {
+    static const bool s_noGuestMips = getenv("FS_NO_GUEST_MIPS") != nullptr; // debug: level 0 only
     auto tf = ReadTextureFetch(header);
     uint32_t type = tf.Dimension() == 3 ? 18 : tf.Dimension() == 2 ? 17 : 3;
-    auto texture = CreateHostTexture(tf.Width(), tf.Height(), tf.Depth(), 1, tf.D3DFormat(), type, true);
+    auto texture = CreateHostTexture(tf.Width(), tf.Height(), tf.Depth(), s_noGuestMips ? 1 : tf.Levels(), tf.D3DFormat(), type, true);
     { static std::set<uint32_t> s_fmts; uint32_t k = tf.GpuFormat() | (tf.Swizzle() << 8) | (tf.Dimension() << 24) | (((tf.dword[0] >> 2) & 0xFF) << 26) ^ (((tf.dword[3] >> 13) & 0x3F) << 20); if (s_fmts.insert(k).second) LOGFN("[gpu] texture format seen: gpu {} swizzle 0x{:03X} dim {} endian {} ({}x{}) signs {}{}{}{} exp {} numfmt {}", tf.GpuFormat(), tf.Swizzle(), tf.Dimension(), tf.Endian(), tf.Width(), tf.Height(),
         (tf.dword[0] >> 2) & 3, (tf.dword[0] >> 4) & 3, (tf.dword[0] >> 6) & 3, (tf.dword[0] >> 8) & 3, int32_t(tf.dword[3] << 13) >> 26, tf.dword[3] & 1); }
     texture->reserved14 = header;
@@ -2798,6 +2903,8 @@ static GuestResource* GetShadow(uint32_t guest, ResourceType type)
         }
         if (t->shadowDirty)
             UploadShadowTexture(t);
+        else if (t->levels > 1 && !t->gpuWritten && g_presentedFrames.load() >= t->mipCheckFrame)
+            UploadShadowMips(t);
     }
     else if (type == ResourceType::VertexBuffer || type == ResourceType::IndexBuffer)
     {
@@ -3122,11 +3229,13 @@ static std::condition_variable& g_presentCv = *new std::condition_variable; // d
 static bool g_presentPending = false;
 static uint32_t g_presentIndex = 0;
 static RenderCommandSemaphore* g_presentWait = nullptr;
-static std::thread g_presentThread;
 static bool PresentThreadEnabled()
 {
-    // Off by default: on a real window it gave the tester a white screen (headless tests never show the swap chain).
-    static const bool s_on = getenv("FS_PRESENT_THREAD") != nullptr;
+#ifdef __ANDROID__
+    static const bool s_on = getenv("FS_NO_PRESENT_THREAD") == nullptr;
+#else
+    static const bool s_on = getenv("FS_PRESENT_THREAD") != nullptr; // not tested on a real window since the fix in SubmitAndAdvance
+#endif
     return s_on;
 }
 static void PresentThreadMain()
@@ -3175,11 +3284,10 @@ static void SubmitAndAdvance(bool present, uint32_t swapChainIndex, bool acquire
                 std::lock_guard q(g_queueMutex);
                 g_queue->executeCommandLists(lists, 1, waits, 1, signals, 1, g_commandFences[g_frame].get());
             }
-            if (!g_presentThread.joinable())
-            {
-                g_presentThread = std::thread(PresentThreadMain);
-                g_presentThread.detach();
-            }
+            // (once: joinable() is false again after detach(), so asking it started one more thread per frame, and they
+            // presented the same image more than once - the white screen)
+            static const bool s_started = [] { std::thread(PresentThreadMain).detach(); return true; }();
+            (void)s_started;
             {
                 std::lock_guard lock(g_presentMutex);
                 g_presentIndex = swapChainIndex;
@@ -5168,6 +5276,31 @@ static RenderTextureAddressMode ConvertAddress(uint32_t v)
 
 static RenderFilter ConvertFilter(uint32_t v) { return v == 1 ? RenderFilter::LINEAR : RenderFilter::NEAREST; }
 
+// FS_LIVE=<file>: values to try while the game runs, read again once per second: "aniso <n>" (limit, 1 = off),
+// "bias <x>" (mip level bias), "shadowlinear <0|1>".
+struct LiveValues { uint32_t maxAniso = 16; float lodBias = 0.0f; int shadowLinear = -1; uint32_t version = 0; };
+static LiveValues g_live;
+static void ReadLiveValues()
+{
+    static const char* const s_path = getenv("FS_LIVE");
+    static auto s_next = std::chrono::steady_clock::time_point();
+    const auto now = std::chrono::steady_clock::now();
+    if (!s_path || now < s_next)
+        return;
+    s_next = now + std::chrono::seconds(1);
+    LiveValues v;
+    std::ifstream in(s_path);
+    for (std::string name; in >> name;)
+    {
+        if (name == "aniso") in >> v.maxAniso;
+        else if (name == "bias") in >> v.lodBias;
+        else if (name == "shadowlinear") in >> v.shadowLinear;
+    }
+    v.maxAniso = std::clamp(v.maxAniso, 1u, 16u);
+    v.version = g_live.version + (v.maxAniso != g_live.maxAniso || v.lodBias != g_live.lodBias || v.shadowLinear != g_live.shadowLinear);
+    g_live = v;
+}
+
 // Sampler table index for the sampler words of a texture fetch constant (word 0, word 3, word 5).
 static uint32_t SamplerIndexFromFetch(uint32_t i, uint32_t data0, uint32_t data3, uint32_t data5, bool linear = false)
 {
@@ -5193,7 +5326,8 @@ static uint32_t SamplerIndexFromFetch(uint32_t i, uint32_t data0, uint32_t data3
     if (aniso > 0 && desc.minFilter == RenderFilter::LINEAR)
     {
         desc.anisotropyEnabled = true;
-        desc.maxAnisotropy = std::min(16u, 1u << aniso);
+        desc.maxAnisotropy = std::min(g_live.maxAniso, 1u << aniso);
+        desc.anisotropyEnabled = desc.maxAnisotropy > 1;
     }
 
     // Step 35c (the tester: stair walls / floor triangles smearing for single frames, "all kinds of graphical glitches"):
@@ -5202,10 +5336,11 @@ static uint32_t SamplerIndexFromFetch(uint32_t i, uint32_t data0, uint32_t data3
     // (1022) was full 33 s into a run, and from then on a draw whose pattern was not in it yet fell back to
     // reserved sampler 0 (LINEAR CLAMP): tiled textures smeared along their edge texel for that frame.
     // The key is now made of the fields themselves.
+    desc.mipLODBias = g_live.lodBias;
     const uint64_t key = uint64_t(desc.addressU) | (uint64_t(desc.addressV) << 4) | (uint64_t(desc.addressW) << 8) |
         (uint64_t(desc.magFilter) << 12) | (uint64_t(desc.minFilter) << 14) | (uint64_t(desc.mipmapMode) << 16) |
         (uint64_t(desc.maxLOD == 0.0f ? 1 : 0) << 18) | (uint64_t(desc.borderColor) << 20) |
-        (uint64_t(desc.anisotropyEnabled ? 1 : 0) << 24) | (uint64_t(desc.maxAnisotropy) << 32) | (1ull << 63);
+        (uint64_t(desc.anisotropyEnabled ? 1 : 0) << 24) | (uint64_t(desc.maxAnisotropy) << 32) | (uint64_t(uint32_t(int(desc.mipLODBias * 16.0f)) & 0xFF) << 40) | (1ull << 63);
     // FS_TEST_SAMPLER_FALLBACK=<n> (test): every n-th frame behaves like the old full table (clamped sampler 0),
     // to show what that bug looked like.
     static const int s_testFallback = [] { const char* e = getenv("FS_TEST_SAMPLER_FALLBACK"); return e ? atoi(e) : 0; }();
@@ -5235,6 +5370,7 @@ static uint32_t SamplerIndexFromFetch(uint32_t i, uint32_t data0, uint32_t data3
 
 static void FlushGuestDeviceState()
 {
+    ReadLiveValues();
     uint8_t* dev = g_guestDevice;
 
     // Forgotten Sands draws through several device objects (see DeviceScope): when the device changes,
@@ -5281,10 +5417,12 @@ static void FlushGuestDeviceState()
         // tile's edge blended with its opposite edge (the tester: "vertical lines on the right"). Re-read a slot when
         // its sampler words differ from the ones last applied.
         static uint32_t s_applied[16][3];
-        const bool changed = s_applied[i][0] != (data0 & 0x7FFFC03) || s_applied[i][1] != data3 || s_applied[i][2] != data5;
+        static uint32_t s_liveVersion[16];
+        const bool changed = s_applied[i][0] != (data0 & 0x7FFFC03) || s_applied[i][1] != data3 || s_applied[i][2] != data5 || s_liveVersion[i] != g_live.version;
         if ((fetchDirty & mask) == 0 && !changed)
             continue;
         s_applied[i][0] = data0 & 0x7FFFC03; s_applied[i][1] = data3; s_applied[i][2] = data5;
+        s_liveVersion[i] = g_live.version;
 
         g_sharedConstants.samplerIndices[i] = SamplerIndexFromFetch(i, data0, data3, data5);
     }
@@ -6269,7 +6407,7 @@ static bool PrepareDraw(uint32_t primitiveType, const uint8_t* upStrideOverride 
             // saw-tooth with finer maps. With linear filtering the edge is smooth. FS_SHADOW_FILTER=0: as the game
             // asks.
             static const bool s_shadowLinear = [] { const char* e = getenv("FS_SHADOW_FILTER"); return !e || atoi(e) != 0; }();
-            const bool shadowAtlas = s_shadowLinear && clampIt && t->width == 4096 && t->height == 1024;
+            const bool shadowAtlas = (g_live.shadowLinear >= 0 ? g_live.shadowLinear != 0 : s_shadowLinear) && clampIt && t->width == 4096 && t->height == 1024;
             if ((d0 & 3) == 2)
                 g_sharedConstants.samplerIndices[i] = SamplerIndexFromFetch(i, d0, fetch[3], fetch[5], shadowAtlas);
             s_rtClamped[i] = clampIt;
