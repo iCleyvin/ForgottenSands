@@ -334,3 +334,126 @@ PPC_FUNC(sub_8299C8D0)
     }
     ctx.r3.u64 = 1;
 }
+
+// =============================================================================================
+// Joining free blocks (RtlpCoalesceFreeBlocks, sub_8299A7C0) and giving big ones back (sub_8299B6D0). The game stopped twice in
+// here (after 37 and 22 minutes, same caller): the free neighbour a block was joined with no longer had a header, so the
+// heap looked up a segment that does not exist. A neighbour is joined only if it really is a free block of the same segment: sizes
+// that agree and list links that point back. Otherwise it is logged and stays where it is (a few bytes lost). The heap holds
+// its lock all along. FS_NO_HEAP_JOIN_CHECK=1: off.
+// FS_TEST_HEAP_DAMAGE=n damages every nth neighbour on purpose, to test this.
+// =============================================================================================
+namespace
+{
+    constexpr uint32_t HEAP_SEGMENTS = 64, SEGMENT_FIRST = 40, SEGMENT_END = 44; // table at heap + 96; first entry and end of a segment
+    constexpr uint8_t ENTRY_BUSY = 0x01, ENTRY_LAST = 0x10;
+
+    uint32_t Half(const uint8_t* p) { return uint32_t(p[0]) << 8 | p[1]; }
+
+    uint32_t SegmentAt(uint32_t heap, uint32_t index, const uint8_t* base)
+    {
+        return index < HEAP_SEGMENTS ? Word(base + heap + 96 + index * 4) : 0;
+    }
+
+    bool InSegment(uint32_t segment, uint32_t entry, const uint8_t* base)
+    {
+        return segment != 0 && entry >= Word(base + segment + SEGMENT_FIRST) && entry < Word(base + segment + SEGMENT_END);
+    }
+
+    // The header says which segment a block is in. The address says it as well: if they disagree the header is put right.
+    bool RepairSegment(uint32_t heap, uint32_t entry, uint8_t* base)
+    {
+        if (InSegment(SegmentAt(heap, base[entry + 4], base), entry, base))
+            return true;
+        for (uint32_t i = 0; i < HEAP_SEGMENTS; i++)
+        {
+            if (!InSegment(SegmentAt(heap, i, base), entry, base))
+                continue;
+            static std::atomic<int> s_n{0};
+            if (s_n++ < 60)
+                LOGFN_WARNING("[heap] block 0x{:08X}: segment {} in its header, {} by its address; put right: {}", entry + HEAP_HEADER, base[entry + 4], i, HexBytes(base + entry, 48));
+            base[entry + 4] = uint8_t(i);
+            return true;
+        }
+        return false;
+    }
+
+    bool IsFreeBlock(uint32_t heap, uint32_t entry, uint32_t segmentIndex, const uint8_t* base)
+    {
+        if (base[entry + 4] != segmentIndex || !InSegment(SegmentAt(heap, segmentIndex, base), entry, base) || Half(base + entry) == 0)
+            return false;
+        auto usable = [](uint32_t a) { return a >= 0x10000 && a < 0x80000000 && (a & 3) == 0; };
+        const uint32_t links = entry + 8, next = Word(base + links), last = Word(base + links + 4);
+        return usable(next) && usable(last) && Word(base + next + 4) == links && Word(base + last) == links;
+    }
+
+    void LogBadNeighbour(const char* which, uint32_t entry, uint32_t units, uint32_t neighbour, const uint8_t* base)
+    {
+        static std::atomic<int> s_n{0};
+        const int n = s_n++;
+        if (n >= 60 && (n & 255) != 0)
+            return;
+        LOGFN_WARNING("[heap] block 0x{:08X} ({} bytes) not joined with the one {} it (0x{:08X}), which is no free block ({} so far): own header {} | in front of it {} | its header {} |{}",
+            entry + HEAP_HEADER, units * 16, which, neighbour + HEAP_HEADER, n + 1, HexBytes(base + entry, HEAP_HEADER), HexBytes(base + neighbour - 32, 32), HexBytes(base + neighbour, 64),
+            ::CurrentGuestCallChain(10));
+    }
+}
+
+PPC_FUNC_IMPL(__imp__sub_8299A7C0);
+PPC_FUNC(sub_8299A7C0)
+{
+    static const bool s_off = getenv("FS_NO_HEAP_JOIN_CHECK") != nullptr;
+    static const int s_damage = getenv("FS_TEST_HEAP_DAMAGE") ? atoi(getenv("FS_TEST_HEAP_DAMAGE")) : 0; // every nth one: the damage that closed the game
+    static std::atomic<int> s_joins{0};
+    const uint32_t heap = ctx.r3.u32, entry = ctx.r4.u32, units = PPC_LOAD_U32(ctx.r5.u32);
+    if (s_off || !RepairSegment(heap, entry, base))
+    {
+        __imp__sub_8299A7C0(ctx, base);
+        return;
+    }
+    const uint8_t segment = base[entry + 4];
+    const uint32_t unitsInFront = Half(base + entry + 2);
+    // (the first one of a segment has the segment's own header in front: never joined)
+    if (unitsInFront != 0 && entry != Word(base + SegmentAt(heap, segment, base) + SEGMENT_FIRST))
+    {
+        const uint32_t front = entry - unitsInFront * 16;
+        const bool inside = InSegment(SegmentAt(heap, segment, base), front, base);
+        const bool joins = inside && (base[front + 5] & ENTRY_BUSY) == 0;
+        if (s_damage != 0 && joins && ++s_joins % s_damage == 0)
+            base[front + 4] = 0x3F;
+        if (joins)
+            RepairSegment(heap, front, base);
+        if (!inside || (joins && (Half(base + front) != unitsInFront || !IsFreeBlock(heap, front, segment, base))))
+        {
+            LogBadNeighbour("in front of", entry, units, inside ? front : entry, base);
+            PPC_STORE_U16(entry + 2, 0); // as if it were the first one: never joined with what is in front
+        }
+    }
+    uint32_t hidden = 0;
+    if ((base[entry + 5] & ENTRY_LAST) == 0)
+    {
+        const uint32_t behind = entry + units * 16;
+        const bool joins = InSegment(SegmentAt(heap, segment, base), behind, base) && (base[behind + 5] & ENTRY_BUSY) == 0;
+        if (joins && RepairSegment(heap, behind, base) && !IsFreeBlock(heap, behind, segment, base))
+        {
+            LogBadNeighbour("behind", entry, units, behind, base);
+            base[behind + 5] |= ENTRY_BUSY; // only while the heap looks at it
+            hidden = behind;
+        }
+    }
+    __imp__sub_8299A7C0(ctx, base);
+    if (hidden != 0)
+        base[hidden + 5] &= uint8_t(~ENTRY_BUSY);
+}
+
+PPC_FUNC_IMPL(__imp__sub_8299B6D0);
+PPC_FUNC(sub_8299B6D0)
+{
+    const uint32_t heap = ctx.r3.u32, entry = ctx.r4.u32;
+    if (!RepairSegment(heap, entry, base))
+    {
+        LogBadNeighbour("at", entry, ctx.r5.u32, entry, base);
+        return; // in no segment of this heap: left alone
+    }
+    __imp__sub_8299B6D0(ctx, base);
+}
