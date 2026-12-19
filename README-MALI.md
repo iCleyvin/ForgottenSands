@@ -1,5 +1,9 @@
 # Forgotten Sands on Mali
 
+<img src="recomp/source/android/app/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="App icon">
+
+[Español](README-MALI.es.md)
+
 A fork of [retrogameworld/ForgottenSands](https://github.com/retrogameworld/ForgottenSands) (Android port 1.4.8) that
 starts on Mali GPUs with Vulkan 1.1. All the hard work, the recompilation and the port, is theirs; this fork only adds
 what our phone needed. Unofficial, not affiliated with Ubisoft.
@@ -10,8 +14,9 @@ Test device: Tecno Pova 5 (Helio G99, Mali-G57 MC2, 8 GB, Android 14), streamed 
 
 ## Status
 
-It starts, plays, saves and continues, with sound and a controller, at 854x480 with every effect on and the frame rate
-capped at 30. Measured on the phone, warm:
+It starts, plays, saves and continues, with sound and a controller, at 854x480 with every effect on. There is no frame
+rate limit by default: from a later save we see 25 to 35 fps depending on the place. The table was measured with a cap
+of 30, on the phone, warm:
 
 | Place | fps |
 |---|---|
@@ -19,7 +24,15 @@ capped at 30. Measured on the phone, warm:
 | First fight | 24 to 26 average, 20 to 23 in the worst second |
 | Most other places of the first area | 30 |
 
-We have only played the first area. It started at about 15 fps.
+It started at about 15 fps. The longest session so far is 37 minutes.
+
+Known problems:
+
+- That session ended in a crash: the game freed a block of its own memory that was already damaged. Such a free is now
+  left out and written to the log (`[heap]`). We do not know yet what damages it, and have not repeated a long session.
+- The first time an effect appears, the game can stop for up to 0.8 s while its pipelines are made. Not on later visits.
+- In a very large battle the sound can cut out. The decoder no longer holds its lock for every voice, but we have not
+  measured that battle again.
 
 ## What we changed to make it start
 
@@ -58,4 +71,4 @@ Most decisions depend on what the GPU reports, never on the name of the phone.
 ## Building
 
 On Linux: [LINUX.md](recomp/source/android/linux/LINUX.md). On Windows: [BUILDING.md](recomp/BUILDING.md).
-License: GPL-3.0, as the original.
+License: GPL-3.0, as the original. The icon is ours, made with an image generator; it uses no art from the game.
