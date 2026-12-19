@@ -169,7 +169,18 @@ public class SetupActivity extends Activity {
         inSettings = false;
         achScroll = null;
         newScreen();
-        LinearLayout layout = column();
+        LinearLayout layout = column(), buttons = layout, root = layout;
+        // Screens with few lines (480): the title on the left and the buttons on the right, so all of them fit
+        if (getResources().getDisplayMetrics().heightPixels < 720) {
+            root = new LinearLayout(this);
+            root.setBackgroundColor(Color.BLACK);
+            layout.setPadding(24, 16, 12, 16);
+            buttons = column();
+            buttons.setPadding(12, 16, 24, 16);
+            root.addView(layout, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            root.addView(buttons, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        }
+        final int width = root == layout ? 560 : LinearLayout.LayoutParams.MATCH_PARENT;
         // The game's own title image, read from the player's disc by the game at its first start (title_icon.png,
         // see XexWriteTitleImage) - nothing of the game ships with the app.
         Bitmap gameIcon = loadGameIcon();
@@ -185,11 +196,11 @@ public class SetupActivity extends Activity {
         sub.setPadding(0, 6, 0, 36);
         layout.addView(sub);
         Button play = button("Play", v -> startGame());
-        addButton(layout, play, 560);
-        addButton(layout, button("Achievements", v -> showAchievements()), 560);
-        addButton(layout, button("Settings", v -> showSettings()), 560);
-        addButton(layout, button("Quit", v -> finish()), 560);
-        setContentView(layout);
+        addButton(buttons, play, width);
+        addButton(buttons, button("Achievements", v -> showAchievements()), width);
+        addButton(buttons, button("Settings", v -> showSettings()), width);
+        addButton(buttons, button("Quit", v -> finish()), width);
+        setContentView(root);
         select(menu.indexOf(play));
     }
 
