@@ -940,10 +940,19 @@ static RenderRect ScaleRect(const RenderRect& r, const Scale2& s) { return Rende
 
 static ankerl::unordered_dense::map<const RenderTexture*, RenderTextureLayout> g_layouts;
 
+// A whole-target clear waits for the render pass of the next draw into its targets and becomes the load operation of
+// that pass (ClearInternal); every other use of those textures goes through Transition(), which does it first.
+// Why: the game clears a shadow map twice in a row (Resolve with clear, then Clear), and each one was a render pass of
+// its own that loads and stores the whole target without drawing anything.
+static const RenderTexture* g_pendingClearColor = nullptr; // host textures of the waiting clear
+static const RenderTexture* g_pendingClearDepth = nullptr;
+static void FlushPendingClear();
 static void Transition(const RenderTexture* texture, RenderTextureLayout layout)
 {
     if (texture == nullptr)
         return;
+    if (texture == g_pendingClearColor || texture == g_pendingClearDepth)
+        FlushPendingClear();
     auto& current = g_layouts[texture];
     if (current != layout)
     {
@@ -4430,8 +4439,10 @@ static void DestroyResourceNow(GuestResource* resource)
     g_userHeap.Free(resource);
 }
 
+static void FlushPendingClearOf(const GuestResource* surface);
 static void UnbindResource(GuestResource* resource)
 {
+    FlushPendingClearOf(resource);
     if (g_renderTarget == resource) g_renderTarget = nullptr;
     if (g_depthStencil == resource) g_depthStencil = nullptr;
     for (auto& t : g_textures) if (t == resource) t = nullptr;
@@ -5618,12 +5629,65 @@ static void ReclearDepthBeforeDraw()
         g_commandLists[g_frame]->clearDepthStencil(true, g_depthReclear.clearStencil, g_depthReclear.z, g_depthReclear.stencil, nullptr, 0);
     g_depthReclear.surface = nullptr;
 }
+static struct PendingClear
+{
+    GuestSurface* rt = nullptr;
+    GuestSurface* ds = nullptr;
+    bool color = false, depth = false, stencil = false;
+    float rgba[4] = {};
+    float z = 0.0f;
+    uint32_t stencilValue = 0;
+} g_pendingClear; // valid while g_pendingClearColor / g_pendingClearDepth is set
+
+static PendingClear TakePendingClear()
+{
+    g_pendingClearColor = g_pendingClearDepth = nullptr;
+    return g_pendingClear;
+}
+
+// Starts the render pass of the framebuffer bound last with the clear as its load operation.
+static void BeginPassWithClear(const PendingClear& c)
+{
+    auto& commandList = g_commandLists[g_frame];
+    const RenderColor color(c.rgba[0], c.rgba[1], c.rgba[2], c.rgba[3]);
+    if (commandList->beginFramebufferWithClear(c.color ? &color : nullptr, c.depth, c.stencil, c.z, c.stencilValue))
+        return;
+    if (c.color) commandList->clearColor(0, color, nullptr, 0);
+    if (c.depth || c.stencil) commandList->clearDepthStencil(c.depth, c.stencil, c.z, c.stencilValue, nullptr, 0);
+}
+
+// The waiting clear as a pass of its own: something else than a draw into the same targets is about to use them.
+static void FlushPendingClear()
+{
+    if (g_pendingClearColor == nullptr && g_pendingClearDepth == nullptr)
+        return;
+    const PendingClear c = TakePendingClear();
+    if (c.rt) Transition(c.rt->texture, RenderTextureLayout::COLOR_WRITE);
+    if (c.ds) Transition(c.ds->texture, RenderTextureLayout::DEPTH_WRITE);
+    if (auto framebuffer = GetFramebuffer(c.rt, c.ds))
+    {
+        g_commandLists[g_frame]->setFramebuffer(framebuffer);
+        BeginPassWithClear(c);
+    }
+    g_currentFramebuffer = nullptr;
+}
+
+// The surface is going away (its texture may live on in other surfaces of the same EDRAM).
+static void FlushPendingClearOf(const GuestResource* surface)
+{
+    if ((g_pendingClearColor && g_pendingClear.rt == surface) || (g_pendingClearDepth && g_pendingClear.ds == surface))
+        FlushPendingClear();
+}
+
 static bool SetFramebufferForDraw(bool useColor, bool useDepth, bool forClear)
 {
     GuestSurface* rt = useColor ? g_renderTarget : nullptr;
     GuestSurface* ds = useDepth ? g_depthStencil : nullptr;
     if (rt && ds && (ds->hostWidth < rt->hostWidth || ds->hostHeight < rt->hostHeight))
         ds = nullptr;
+
+    const bool startsWithClear = !forClear && (g_pendingClearColor || g_pendingClearDepth) && g_pendingClear.rt == rt && g_pendingClear.ds == ds;
+    if (startsWithClear) TakePendingClear();
 
     if (rt) Transition(rt->texture, RenderTextureLayout::COLOR_WRITE);
     if (ds) Transition(ds->texture, RenderTextureLayout::DEPTH_WRITE);
@@ -5633,7 +5697,7 @@ static bool SetFramebufferForDraw(bool useColor, bool useDepth, bool forClear)
         return false;
     g_drawFramebufferDepth = forClear ? nullptr : ds;
     g_drawFramebufferColor = forClear ? nullptr : rt;
-    if (framebuffer != g_currentFramebuffer || forClear)
+    if (framebuffer != g_currentFramebuffer || forClear || startsWithClear)
     {
         g_commandLists[g_frame]->setFramebuffer(framebuffer);
         g_currentFramebuffer = framebuffer;
@@ -5649,6 +5713,7 @@ static bool SetFramebufferForDraw(bool useColor, bool useDepth, bool forClear)
         g_sharedConstants.halfPixelOffsetX = 0.98f * s_hpScale / float(target->hostWidth);
         g_sharedConstants.halfPixelOffsetY = -0.98f * s_hpScale / float(target->hostHeight);
     }
+    if (startsWithClear) BeginPassWithClear(g_pendingClear);
     return true;
 }
 
@@ -7871,22 +7936,49 @@ static void ClearInternal(uint32_t flags, const RenderRect* rect, const float* c
         // tiles); no holes there once the passes declare their dependency (plume). Off elsewhere: on the Odin's Adreno it was no better (holes in 4 of 8 runs, up to 57
         // of 150 frames). FS_PASS_CLEAR=0 / 1 decides it by hand.
         static const bool s_passClear = [] { const char* e = getenv("FS_PASS_CLEAR"); return e ? atoi(e) != 0 : uint32_t(g_device->getDescription().vendor) == 0x13B5; }();
-        if (s_passClear && rect == nullptr && (clearColor || clearDepth) && (!clearColor || (flags & 0xF) == 0xF))
+        // A rectangle that covers the whole target is a whole-target clear too (the game passes one for most of them).
+        auto covers = [&](GuestSurface* target)
+        {
+            const RenderRect* r = scaled(target);
+            return r == nullptr || target == nullptr || (r->left <= 0 && r->top <= 0 && r->right >= int32_t(target->hostWidth) && r->bottom >= int32_t(target->hostHeight));
+        };
+        if (s_passClear && (clearColor || clearDepth) && (!clearColor || (flags & 0xF) == 0xF) && (!clearColor || covers(g_renderTarget)) && (!clearDepth || covers(g_depthStencil)))
         {
             GuestSurface* rt = g_renderTarget;
             GuestSurface* ds = g_depthStencil;
-            const bool dsFits = ds != nullptr && !(rt != nullptr && (ds->hostWidth < rt->hostWidth || ds->hostHeight < rt->hostHeight));
-            if ((!clearDepth || dsFits) && SetFramebufferForDraw(rt != nullptr, ds != nullptr, true))
+            if (rt != nullptr && ds != nullptr && (ds->hostWidth < rt->hostWidth || ds->hostHeight < rt->hostHeight))
+                ds = nullptr;
+            auto framebuffer = !clearDepth || ds != nullptr ? GetFramebuffer(rt, ds) : nullptr;
+            if (framebuffer != nullptr)
             {
-                const RenderColor c = clearColor ? RenderColor(color[0], color[1], color[2], color[3]) : RenderColor();
-                if (commandList->beginFramebufferWithClear(clearColor ? &c : nullptr, clearDepth && (flags & 0x10) != 0, clearDepth && (flags & 0x20) != 0, z, stencil & 0xFF))
+                PendingClear c{ rt, ds, clearColor, clearDepth && (flags & 0x10) != 0, clearDepth && (flags & 0x20) != 0, {}, z, stencil & 0xFF };
+                for (int i = 0; clearColor && i < 4; i++) c.rgba[i] = color[i];
+                if (clearColor && g_colorReclear.surface == rt) g_colorReclear.surface = nullptr;
+                if (clearDepth && g_depthReclear.surface == ds) g_depthReclear.surface = nullptr;
+                const bool everything = (rt == nullptr || c.color) && (ds == nullptr || (c.depth && c.stencil));
+                if ((g_pendingClearColor || g_pendingClearDepth) && g_pendingClear.rt == rt && g_pendingClear.ds == ds)
                 {
-                    if (clearColor && g_colorReclear.surface == rt) g_colorReclear.surface = nullptr;
-                    if (clearDepth && g_depthReclear.surface == ds) g_depthReclear.surface = nullptr;
-                    static std::atomic<uint64_t> s_n{0};
-                    if (s_n++ == 0) LOGFN("[gpu] whole-target clears start their render pass (load operation clear)");
-                    return;
+                    // On top of a clear still waiting: one clear with the last values.
+                    if (c.color) { g_pendingClear.color = true; std::copy_n(c.rgba, 4, g_pendingClear.rgba); }
+                    if (c.depth) { g_pendingClear.depth = true; g_pendingClear.z = c.z; }
+                    if (c.stencil) { g_pendingClear.stencil = true; g_pendingClear.stencilValue = c.stencilValue; }
                 }
+                else if (!everything && framebuffer == g_currentFramebuffer)
+                {
+                    // In the middle of a pass whose contents stay (stencil masks of the menus): inside that pass.
+                    if (c.color) commandList->clearColor(0, RenderColor(c.rgba[0], c.rgba[1], c.rgba[2], c.rgba[3]), nullptr, 0);
+                    if (c.depth || c.stencil) commandList->clearDepthStencil(c.depth, c.stencil, c.z, c.stencilValue, nullptr, 0);
+                }
+                else
+                {
+                    FlushPendingClear();
+                    g_pendingClear = c;
+                    g_pendingClearColor = rt ? rt->texture : nullptr;
+                    g_pendingClearDepth = ds ? ds->texture : nullptr;
+                }
+                static std::atomic<uint64_t> s_n{0};
+                if (s_n++ == 0) LOGFN("[gpu] whole-target clears start the render pass of the next draw (load operation clear)");
+                return;
             }
         }
     }
