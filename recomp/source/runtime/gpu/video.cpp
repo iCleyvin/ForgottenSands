@@ -21,6 +21,7 @@
 #include <stdafx.h>
 #include <os/process.h>
 #include "video.h"
+#include "bc_unpack.h"
 #include "shader_translator.h"
 #include <plume_render_interface.h>
 #include <SDL_syswm.h>
@@ -1313,6 +1314,15 @@ static void ConvertLevelToHost(const FormatInfo& f, const uint8_t* src, uint32_t
 // Texture helpers
 // =============================================================================================
 
+// The format the GPU really gets. format.host stays what the game uses (other code compares it); only the calls to the
+// graphics API go through here. Without BC support (Mali) the blocks are unpacked to RGBA8 in UploadSubresource.
+static bool NeedsBcUnpack(RenderFormat format)
+{
+    return !g_capabilities.textureCompressionBC
+        && (format == RenderFormat::BC1_UNORM || format == RenderFormat::BC2_UNORM || format == RenderFormat::BC3_UNORM);
+}
+static RenderFormat DeviceFormat(RenderFormat format) { return NeedsBcUnpack(format) ? RenderFormat::R8G8B8A8_UNORM : format; }
+
 static void UpdateTextureView(GuestTexture* texture, uint32_t levels)
 {
     if (levels == 0)
@@ -1321,7 +1331,7 @@ static void UpdateTextureView(GuestTexture* texture, uint32_t levels)
         return;
 
     RenderTextureViewDesc viewDesc;
-    viewDesc.format = texture->format.host;
+    viewDesc.format = DeviceFormat(texture->format.host);
     viewDesc.dimension = texture->viewDimension;
     viewDesc.mipLevels = levels;
     viewDesc.componentMapping = texture->format.mapping;
@@ -1402,6 +1412,23 @@ static void UploadSubresource(RenderTexture* texture, RenderFormat format, uint3
     uint32_t width, uint32_t height, uint32_t depth, uint32_t blockSize, uint32_t bytesPerBlock, const uint8_t* data, uint32_t rowPitch,
     uint32_t dstX = 0, uint32_t dstY = 0)
 {
+    if (NeedsBcUnpack(format))
+    {
+        const auto kind = format == RenderFormat::BC1_UNORM ? bc_unpack::Kind::BC1 : format == RenderFormat::BC2_UNORM ? bc_unpack::Kind::BC2 : bc_unpack::Kind::BC3;
+        const uint32_t pitch = AlignUp(width * 4, 256), slice = rowPitch * ((height + 3) / 4);
+        g_uploadBytesFrame += uint64_t(pitch) * height * depth;
+        g_uploadCountFrame++;
+        auto allocation = g_uploadAllocators[g_frame].allocate(pitch * height * depth, 512);
+        for (uint32_t z = 0; z < depth; z++)
+            bc_unpack::Image(kind, data + size_t(z) * slice, rowPitch, width, height, allocation.memory + size_t(z) * pitch * height, pitch);
+        Transition(texture, RenderTextureLayout::COPY_DEST);
+        g_commandLists[g_frame]->copyTextureRegion(
+            RenderTextureCopyLocation::Subresource(texture, level, arrayIndex),
+            RenderTextureCopyLocation::PlacedFootprint(allocation.buffer, RenderFormat::R8G8B8A8_UNORM, width, height, depth, pitch / 4, allocation.offset),
+            dstX, dstY, 0);
+        return;
+    }
+
     const uint32_t blocksW = (width + blockSize - 1) / blockSize;
     const uint32_t blocksH = (height + blockSize - 1) / blockSize;
     if (blockSize == 1 && depth == 1)
@@ -1444,7 +1471,7 @@ static GuestTexture* CreateHostTexture(uint32_t width, uint32_t height, uint32_t
     desc.depth = texture->volume ? texture->depth : 1;
     desc.mipLevels = texture->levels;
     desc.arraySize = texture->cube ? 6 : 1;
-    desc.format = texture->format.host;
+    desc.format = DeviceFormat(texture->format.host);
     desc.flags = RenderTextureFlag::NONE;
     if (texture->cube)
         desc.flags |= RenderTextureFlag::CUBE;
@@ -1482,7 +1509,7 @@ static void ScaleTextureForResolve(GuestTexture* texture, Scale2 scale)
     desc.depth = 1;
     desc.mipLevels = 1;
     desc.arraySize = 1;
-    desc.format = texture->format.host;
+    desc.format = DeviceFormat(texture->format.host);
     desc.flags = texture->format.depth ? RenderTextureFlag::DEPTH_TARGET : (texture->format.compressed ? RenderTextureFlag::NONE : RenderTextureFlag::RENDER_TARGET);
     auto replacement = g_device->createTexture(desc);
     if (replacement == nullptr)
@@ -7202,7 +7229,7 @@ static GuestTexture* LoadDdsTexture(const uint8_t* data, uint32_t size, uint32_t
     desc.depth = volume ? texture->depth : 1;
     desc.mipLevels = texture->levels;
     desc.arraySize = texture->arraySize;
-    desc.format = format;
+    desc.format = DeviceFormat(format);
     desc.flags = cube ? RenderTextureFlag::CUBE : RenderTextureFlag::NONE;
     texture->texture = g_device->createTexture(desc);
     texture->descriptorIndex = g_textureDescriptorAllocator.allocate();

@@ -1,3 +1,15 @@
+diff --git i/plume_d3d12.cpp w/plume_d3d12.cpp
+index e3241c1..a50ff3e 100644
+--- i/plume_d3d12.cpp
++++ w/plume_d3d12.cpp
+@@ -3811,6 +3811,7 @@ namespace plume {
+         // Fill capabilities.
+         capabilities.descriptorIndexing = true;
+         capabilities.scalarBlockLayout = true;
++        capabilities.textureCompressionBC = true;
+         capabilities.bufferDeviceAddress = true;
+         capabilities.presentWait = true;
+         capabilities.queryPools = true;
 diff --git i/plume_render_interface.h w/plume_render_interface.h
 index 1c69c35..79b111f 100644
 --- i/plume_render_interface.h
@@ -42,7 +54,7 @@ index 1c69c35..79b111f 100644
          virtual void setTopLevelASBuildInfo(RenderTopLevelASBuildInfo &buildInfo, const RenderTopLevelASInstance *instances, uint32_t instanceCount, bool preferFastBuild = true, bool preferFastTrace = false) = 0;
          virtual void setShaderBindingTableInfo(RenderShaderBindingTableInfo &tableInfo, const RenderShaderBindingGroups &groups, const RenderPipeline *pipeline, RenderDescriptorSet **descriptorSets, uint32_t descriptorSetCount) = 0;
 diff --git i/plume_render_interface_types.h w/plume_render_interface_types.h
-index eeb193b..e293616 100644
+index eeb193b..f28f20c 100644
 --- i/plume_render_interface_types.h
 +++ w/plume_render_interface_types.h
 @@ -160,6 +160,17 @@ namespace plume {
@@ -87,8 +99,18 @@ index eeb193b..e293616 100644
          case RenderFormat::R16G16_SINT:
          case RenderFormat::R32_TYPELESS:
          case RenderFormat::D32_FLOAT:
+@@ -1883,6 +1904,9 @@ namespace plume {
+         bool descriptorIndexing = false;
+         bool scalarBlockLayout = false;
+ 
++        // Block-compressed (BC / DXT) textures.
++        bool textureCompressionBC = false;
++
+         // Buffers.
+         bool bufferDeviceAddress = false;
+ 
 diff --git i/plume_vulkan.cpp w/plume_vulkan.cpp
-index 9103ca8..4f9c611 100644
+index 9103ca8..9d9b19c 100644
 --- i/plume_vulkan.cpp
 +++ w/plume_vulkan.cpp
 @@ -9,6 +9,9 @@
@@ -587,7 +609,15 @@ index 9103ca8..4f9c611 100644
              return;
          }
  
-@@ -4088,7 +4365,12 @@ namespace plume {
+@@ -4064,6 +4341,7 @@ namespace plume {
+         capabilities.resolveModes = false;
+         capabilities.descriptorIndexing = descriptorIndexing;
+         capabilities.scalarBlockLayout = scalarBlockLayout;
++        capabilities.textureCompressionBC = deviceFeatures.features.textureCompressionBC;
+         capabilities.bufferDeviceAddress = bufferDeviceAddress;
+         capabilities.presentWait = presentWait;
+         capabilities.displayTiming = supportedOptionalExtensions.find(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) != supportedOptionalExtensions.end();
+@@ -4088,7 +4366,12 @@ namespace plume {
          nullDescriptorSupported = nullDescriptor;
  
          if (!nullDescriptorSupported) {
@@ -601,7 +631,7 @@ index 9103ca8..4f9c611 100644
          }
      }
  
-@@ -4096,6 +4378,48 @@ namespace plume {
+@@ -4096,6 +4379,48 @@ namespace plume {
          release();
      }
  
@@ -650,7 +680,7 @@ index 9103ca8..4f9c611 100644
      std::unique_ptr<RenderDescriptorSet> VulkanDevice::createDescriptorSet(const RenderDescriptorSetDesc &desc) {
          return std::make_unique<VulkanDescriptorSet>(this, desc);
      }
-@@ -4113,7 +4437,13 @@ namespace plume {
+@@ -4113,7 +4438,13 @@ namespace plume {
      }
  
      std::unique_ptr<RenderPipeline> VulkanDevice::createGraphicsPipeline(const RenderGraphicsPipelineDesc &desc) {
@@ -665,7 +695,7 @@ index 9103ca8..4f9c611 100644
      }
  
      std::unique_ptr<RenderPipeline> VulkanDevice::createRaytracingPipeline(const RenderRaytracingPipelineDesc &desc, const RenderPipeline *previousPipeline) {
-@@ -4156,6 +4486,10 @@ namespace plume {
+@@ -4156,6 +4487,10 @@ namespace plume {
          return std::make_unique<VulkanFramebuffer>(this, desc);
      }
  
@@ -676,7 +706,7 @@ index 9103ca8..4f9c611 100644
      std::unique_ptr<RenderQueryPool> VulkanDevice::createQueryPool(uint32_t queryCount) {
          return std::make_unique<VulkanQueryPool>(this, queryCount);
      }
-@@ -4366,6 +4700,11 @@ namespace plume {
+@@ -4366,6 +4701,11 @@ namespace plume {
      }
  
      void VulkanDevice::release() {
@@ -688,7 +718,7 @@ index 9103ca8..4f9c611 100644
          if (allocator != VK_NULL_HANDLE) {
              vmaDestroyAllocator(allocator);
              allocator = VK_NULL_HANDLE;
-@@ -4398,7 +4737,23 @@ namespace plume {
+@@ -4398,7 +4738,23 @@ namespace plume {
  #else
      VulkanInterface::VulkanInterface() {
  #endif
