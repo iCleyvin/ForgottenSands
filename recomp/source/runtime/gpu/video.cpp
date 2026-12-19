@@ -737,6 +737,8 @@ static std::unique_ptr<RenderDescriptorSet> g_textureDescriptorSet;
 static std::unique_ptr<RenderDescriptorSet> g_samplerDescriptorSet;
 static std::unique_ptr<RenderPipelineLayout> g_pipelineLayout;
 
+// Descriptor sets, the same numbers as in shader_common.h and g_blitShaderSource
+static constexpr uint32_t TEXTURE_SET = 0, SAMPLER_SET = 1, CONSTANT_SET = 2;
 static constexpr size_t TEXTURE_DESCRIPTOR_SIZE = 65536;
 static constexpr size_t SAMPLER_DESCRIPTOR_SIZE = 1024;
 
@@ -836,7 +838,7 @@ static UploadAllocator g_uploadAllocators[NUM_FRAMES];
 
 // Step 45 (GitHub ForgottenSands#5, Adreno 720 with Qualcomm's driver: "lacks shaderInt64"): the shaders used to read
 // their constant blocks through 64-bit buffer addresses, which needs shaderInt64. Now the three blocks of a draw are
-// written into one 16 MB storage buffer, bound as descriptor set 4 ("g_ConstantBuffer" in shader_common.h), and the
+// written into one 16 MB storage buffer, bound as descriptor set 2 ("g_ConstantBuffer" in shader_common.h), and the
 // push constants hold their 32-bit byte offsets. Each buffer has its own descriptor set, written once when the buffer
 // is made and never changed (so no update-after-bind is needed). A frame normally fits in the first buffer; when it
 // does not, the next buffer's set is bound and the draw's blocks are written again into it (generation changes).
@@ -2901,11 +2903,9 @@ static void SetGlobalBindings()
 {
     auto& commandList = g_commandLists[g_frame];
     commandList->setGraphicsPipelineLayout(g_pipelineLayout.get());
-    commandList->setGraphicsDescriptorSet(g_textureDescriptorSet.get(), 0);
-    commandList->setGraphicsDescriptorSet(g_textureDescriptorSet.get(), 1);
-    commandList->setGraphicsDescriptorSet(g_textureDescriptorSet.get(), 2);
-    commandList->setGraphicsDescriptorSet(g_samplerDescriptorSet.get(), 3);
-    commandList->setGraphicsDescriptorSet(g_constAllocators[g_frame].set(), 4); // Step 45
+    commandList->setGraphicsDescriptorSet(g_textureDescriptorSet.get(), TEXTURE_SET);
+    commandList->setGraphicsDescriptorSet(g_samplerDescriptorSet.get(), SAMPLER_SET);
+    commandList->setGraphicsDescriptorSet(g_constAllocators[g_frame].set(), CONSTANT_SET); // Step 45
     g_constAllocators[g_frame].rebind = false;
 }
 
@@ -3224,7 +3224,7 @@ static const char* g_blitShaderSource = R"(
 struct PushConstants { uint TextureIndex; uint SamplerIndex; float2 UvScale; float2 UvOffset; };
 [[vk::push_constant]] ConstantBuffer<PushConstants> g_PushConstants;
 Texture2D<float4> g_Textures[] : register(t0, space0);
-SamplerState g_Samplers[] : register(s0, space3);
+SamplerState g_Samplers[] : register(s0, space1);
 struct Interpolators { float4 Position : SV_Position; float2 Uv : TEXCOORD0; };
 #ifdef VERTEX
 Interpolators main(uint vertexId : SV_VertexID)
@@ -4114,7 +4114,7 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
     else
         LOGFN_WARNING("Swap chain creation failed; frames will not be shown");
 
-    // Bindless texture heap (same set bound as 2D/3D/Cube) + sampler heap, like UnleashedRecomp.
+    // Bindless texture heap (one set, read as 2D/3D/Cube) + sampler heap. At most 4 sets: the limit of Mali GPUs.
     RenderPipelineLayoutBuilder layoutBuilder;
     layoutBuilder.begin(false, true);
 
@@ -4123,8 +4123,6 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
     setBuilder.addTexture(0, TEXTURE_DESCRIPTOR_SIZE);
     setBuilder.end(true, TEXTURE_DESCRIPTOR_SIZE);
     g_textureDescriptorSet = setBuilder.create(g_device.get());
-    layoutBuilder.addDescriptorSet(setBuilder);
-    layoutBuilder.addDescriptorSet(setBuilder);
     layoutBuilder.addDescriptorSet(setBuilder);
 
     for (size_t i = 0; i < TEXTURE_DESCRIPTOR_NULL_COUNT; i++)
@@ -4167,7 +4165,7 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
     for (uint32_t i = 0; i < SAMPLER_RESERVED_COUNT; i++)
         g_samplerDescriptorSet->setSampler(i, g_reservedSamplers[i].get());
 
-    // Step 45: set 4 = the shader constant buffers (ConstAllocator; register(t0, space4) in shader_common.h).
+    // Step 45: set 2 = the shader constant buffers (ConstAllocator; register(t0, space2) in shader_common.h).
     g_constSetBuilder.begin();
     g_constSetBuilder.addByteAddressBuffer(0, 1);
     g_constSetBuilder.end();
@@ -6586,7 +6584,7 @@ static bool PrepareDraw(uint32_t primitiveType, const uint8_t* upStrideOverride 
     g_lastSharedConstMem = sharedMem;
     if (consts.rebind)
     {
-        commandList->setGraphicsDescriptorSet(consts.set(), 4);
+        commandList->setGraphicsDescriptorSet(consts.set(), CONSTANT_SET);
         consts.rebind = false;
     }
     uint32_t addresses[3] = { s_vsAddr, s_psAddr, sharedAddr };
@@ -9332,7 +9330,7 @@ namespace
         memcpy(pscMem, cx, 32);
         if (consts.rebind)
         {
-            g_commandLists[g_frame]->setGraphicsDescriptorSet(consts.set(), 4);
+            g_commandLists[g_frame]->setGraphicsDescriptorSet(consts.set(), CONSTANT_SET);
             consts.rebind = false;
         }
         uint32_t addresses[3] = { g_lastConstAddresses[0], pscAddr, g_lastConstAddresses[2] };
