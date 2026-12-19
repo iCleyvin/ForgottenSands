@@ -10,33 +10,50 @@ Test device: Tecno Pova 5 (Helio G99, Mali-G57 MC2, 8 GB, Android 14), streamed 
 
 ## Status
 
-It starts, plays, saves and continues, with sound and a controller. It is **slow: about 15 fps** at 854x480 and 12.5 at
-1138x640, standing in the first playable scene. We only tested the beginning of the game.
+It starts, plays, saves and continues, with sound and a controller, at 854x480 with every effect on and the frame rate
+capped at 30. Measured on the phone, warm:
 
-## What we changed, and why
+| Place | fps |
+|---|---|
+| First playable scene, standing still (the heaviest spot we know) | 27 average, 23 in the worst second |
+| First fight | 24 to 26 average, 20 to 23 in the worst second |
+| Most other places of the first area | 30 |
+
+We have only played the first area. It started at about 15 fps.
+
+## What we changed to make it start
 
 | Problem on the Mali-G57 | Change |
 |---|---|
 | The app stops: no `VK_EXT_robustness2` | Optional now; unused vertex streams read a buffer of zeros |
-| Crash creating the pipeline layout: at most 4 descriptor sets, the port used 5 | 3 sets: the texture heap was bound three times, once is enough |
+| Crash creating the pipeline layout: at most 4 descriptor sets, the port used 5 | The texture heap was bound three times, once is enough |
 | Crash: Android's loader gives the Vulkan 1.2 name of a function that the 1.1 driver does not have | The extension's function is taken from the device |
 | No BC (DXT) textures | Unpacked to RGBA8 on upload. Same picture, 4 to 8 times the texture memory |
 | The start menu does not fit in 480 lines | Title on the left, buttons on the right |
 | Sizes below 720 lines were ignored | A fixed smaller size is used as it is |
 
-Each one is decided by what the GPU reports, never by the name of the phone, and is its own commit.
+## What we changed to make it playable
 
-## What we measured
+Frames per second are for the first scene, in the order we did them.
 
-Same scene, standing still, graphics at full quality, phone not throttling:
+| Change | fps |
+|---|---|
+| Shader constants in uniform blocks instead of a storage buffer | 16.8 to 18.1 |
+| The textures' mip levels are read (their address was not converted, so there were none) | 20.0 |
+| The present thread is no longer created again for every frame | 22.8 |
+| The game's registers live in local variables, since every memory access is atomic | 23.7 |
+| Profile-guided build; separate rings for meshes and device snapshots; narrower barriers | 25.7 |
+| Only the constants a shader reads are converted: 0.9 KB instead of 3.4 KB per draw | 26.8 |
+| Whole-target clears become the load operation of the next pass: 97 to 71 passes and copies in the first fight | 27.3 |
 
-| Size | fps | GPU |
-|---|---|---|
-| 1138x640 | 12.5 | 91 % at 1100 MHz |
-| 854x480 | 15.4 | 83 % at 1100 MHz |
+Fixes that are not about speed, and may help other GPUs too:
 
-The GPU is the limit, and 44 % fewer pixels only give 23 % more fps, so a lower resolution is not the answer. Next:
-find which passes cost the most, compressed ASTC textures instead of RGBA8, and PGO at the end.
+- Render passes declare that they depend on the attachment writes of the passes before them. Once the barriers were
+  narrower, the whole world was missing in single frames without it.
+- A shadow cascade that comes late keeps the previous frame's picture instead of an empty one.
+- The XMA decoder runs out of contexts less easily, so the sound no longer disappears.
+
+Most decisions depend on what the GPU reports, never on the name of the phone.
 
 ## Building
 
