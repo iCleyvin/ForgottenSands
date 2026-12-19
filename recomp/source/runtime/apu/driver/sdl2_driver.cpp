@@ -83,13 +83,16 @@ void KeepAudioThreadOffSlowCores() // (also used for the game's XAudio2 thread, 
             }
             if (freq[c] > 0) { best = std::max(best, freq[c]); slowest = slowest ? std::min(slowest, freq[c]) : freq[c]; }
         }
-        if (best == 0 || slowest * 10 >= best * 7)
+        if (best == 0)
             return;
-        for (int c = 0; c < 32; c++) if (freq[c] > slowest) { CPU_SET(c, &set); count++; }
+        // Cores of similar speed: every one of them. A thread starts with the cores of the one that made it, and the game's
+        // main thread keeps itself on the fastest ones: the mixer had to queue behind it there.
+        const bool similar = slowest * 10 >= best * 7;
+        for (int c = 0; c < 32; c++) if (freq[c] > (similar ? 0 : slowest)) { CPU_SET(c, &set); count++; }
     }
     const int r = count > 0 ? sched_setaffinity(0, sizeof(set), &set) : -1;
     std::string cores; for (int c = 0; c < 32; c++) if (CPU_ISSET(c, &set)) cores += fmt::format(" {}", c);
-    LOGFN("[audio] thread {} kept off the slow cores, on:{} ({})", gettid(), cores, r == 0 ? "ok" : "failed");
+    LOGFN("[audio] thread {} may run on cores:{} ({})", gettid(), cores, r == 0 ? "ok" : "failed");
 }
 #endif
 // Step 37: the audio thread's worst wake-up delay and the lowest queue it saw (both since the last [audio] line)
@@ -154,6 +157,12 @@ void XAudioInitializeSystem()
 }
 
 static std::unique_ptr<std::thread> g_audioThread;
+#ifdef __ANDROID__
+std::atomic<clockid_t> g_mixerClock{0}; // CPU clock of the game's first XAudio2 thread (xaudio_hooks.cpp)
+double XmaTakeWaitMs(); // (xma.cpp)
+#endif
+static double g_statCallbackMs = 0.0, g_statCallbackMaxMs = 0.0; // sound thread only, since the last 5 s line
+static uint32_t g_statCallbacks = 0;
 static volatile bool g_audioThreadShouldExit;
 
 static void AudioThread()
@@ -319,6 +328,7 @@ static void AudioThread()
                 client.callback(ctx.ppcContext, g_memory.base);
             }
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            g_statCallbackMs += ms; g_statCallbackMaxMs = std::max(g_statCallbackMaxMs, ms); g_statCallbacks++;
             if (ms > 20.0)
                 LOGFN("[audio] game audio callbacks took {:.0f} ms", ms);
             if (g_mixSubmissions == 0)
@@ -516,6 +526,15 @@ static void CaptureFrame(const float* floatSamples)
             LOGFN("[audio] gaps in the last 5 s: {} (SDL queue short, {:.1f} ms silence), AAudio underruns {}{}; buffer {} frames ({:.1f} ms), burst {}, stream rebuilds {}",
                 shortNow - lastShort, double(shortBytes - lastShortBytes) / bytesPerMs, info ? xruns - lastXruns : -1, info ? "" : " (no stream)",
                 buffer, buffer * 1000.0 / XAUDIO_SAMPLES_HZ, burst, SDL_FS_AAudioRebuilds);
+            // (a callback makes 5.33 ms of sound: an average near that is the limit)
+            static int64_t lastMixerNs = 0;
+            timespec cpu{};
+            const clockid_t clock = g_mixerClock.load();
+            const int64_t mixerNs = clock && clock_gettime(clock, &cpu) == 0 ? cpu.tv_sec * 1000000000ll + cpu.tv_nsec : lastMixerNs;
+            LOGFN("[audio] mixing: {} callbacks, {:.2f} ms on average, longest {:.1f} ms; mixer thread {:.2f} ms of CPU each; waited {:.1f} ms for the XMA decoder",
+                g_statCallbacks, g_statCallbackMs / std::max(1u, g_statCallbacks), g_statCallbackMaxMs, double(mixerNs - lastMixerNs) / 1e6 / std::max(1u, g_statCallbacks), XmaTakeWaitMs());
+            lastMixerNs = mixerNs;
+            g_statCallbackMs = g_statCallbackMaxMs = 0.0; g_statCallbacks = 0;
             lastShort = shortNow;
             lastShortBytes = shortBytes;
             if (info) lastXruns = xruns;

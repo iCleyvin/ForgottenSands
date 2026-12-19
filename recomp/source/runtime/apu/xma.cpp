@@ -1,5 +1,6 @@
 #include <deque>
 #include <condition_variable>
+#include <optional>
 #include <map>
 #include <array>
 #include <stdafx.h>
@@ -85,6 +86,21 @@ namespace
     };
 
     std::recursive_mutex g_xmaMutex;
+    // Game and mixer threads that want g_xmaMutex right now. The decoder thread lets them in between two contexts: it
+    // used to hold the lock for all of them (about 1 ms per packet, more than 20 voices in a big fight) while the
+    // mixer waited and the device ran dry.
+    std::atomic<int> g_xmaWaiting{0};
+    std::atomic<uint64_t> g_xmaWaitUs{0}; // time they waited (shown in the 5 s [audio] line)
+    struct WaitingForXma
+    {
+        std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+        WaitingForXma() { g_xmaWaiting++; }
+        ~WaitingForXma()
+        {
+            g_xmaWaiting--;
+            g_xmaWaitUs += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - from).count());
+        }
+    };
     std::atomic<int> g_kicksRunning{0}; // Step 37: kicks writing context memory right now (WorkContext waits)
     // Step 37: the kernel XMA functions (called by other game threads) wait up to 10 ms for a running kick before
     // they take the lock - like the console, where these calls never overlapped a kick's context writes. (Not
@@ -97,6 +113,7 @@ namespace
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(10);
         while (g_kicksRunning.load() > 0 && std::chrono::steady_clock::now() < until)
             std::this_thread::yield();
+        WaitingForXma waiting;
         return std::unique_lock<std::recursive_mutex>(g_xmaMutex);
     }
     std::unordered_map<uint32_t, XmaContext*> g_xmaContexts;
@@ -732,11 +749,21 @@ namespace
     {
         while (g_xmaThreadRunning)
         {
+            static std::vector<uint32_t> s_enabled;
+            s_enabled.clear();
             {
                 std::lock_guard lock(g_xmaMutex);
                 for (auto& [address, c] : g_xmaContexts)
                     if (c->enabled)
-                        WorkContext(*c);
+                        s_enabled.push_back(address);
+            }
+            for (const uint32_t address : s_enabled)
+            {
+                for (int i = 0; i < 20 && g_xmaWaiting.load(std::memory_order_relaxed) > 0; i++)
+                    std::this_thread::sleep_for(std::chrono::microseconds(50));
+                std::lock_guard lock(g_xmaMutex);
+                if (auto it = g_xmaContexts.find(address); it != g_xmaContexts.end() && it->second->enabled) // (may have been released meanwhile)
+                    WorkContext(*it->second);
             }
             static auto s_dumpAt = std::chrono::steady_clock::now();
             if (ENV_FLAG("FS_XMA_TRACE") && std::chrono::steady_clock::now() - s_dumpAt > std::chrono::seconds(1))
@@ -1287,7 +1314,9 @@ PPC_FUNC(sub_82D01F10)
     if (count == 0 || count > 16 || entries == 0)
         return;
     EnsureThread();
+    std::optional<WaitingForXma> waiting(std::in_place);
     std::lock_guard lock(g_xmaMutex);
+    waiting.reset();
     for (uint32_t i = 0; i < count; i++)
     {
         const uint32_t context = W(entries + i * 96 + 64);
@@ -1422,3 +1451,6 @@ PPC_FUNC(sub_829E6248)
     __imp__sub_829E6248(ctx, base);
     played = uint32_t(played) - HOLD_BACK;
 }
+
+// Time the game's threads waited for the decoder since the last call, in milliseconds.
+double XmaTakeWaitMs() { return double(g_xmaWaitUs.exchange(0)) / 1000.0; }

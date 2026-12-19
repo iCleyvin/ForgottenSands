@@ -1,3 +1,12 @@
+#include <atomic>
+#include <vector>
+#include <mutex>
+#include <deque>
+#include <string>
+#include <unordered_set>
+#include <unordered_map>
+#include <thread>
+#include <chrono>
 #include <stdafx.h>
 #include <os/logger.h>
 
@@ -169,4 +178,159 @@ PPC_FUNC(sub_82CC1EA8)
         break;
     }
     }
+}
+
+// =============================================================================================
+// The game's own heap (RtlFreeHeap, sub_8299C8D0). After 37 minutes of play the game stopped inside it: a D3D resource was
+// released whose block header no longer was one (it claimed to be a big block with memory of its own, and the list links
+// of that were garbage). A block whose header cannot be right, or that waits to be freed already, is now logged and left
+// alone (a few bytes lost instead of a crash). Freed blocks now wait in a queue before they go back to the heap. A late write
+// lands in memory nobody else uses yet, is logged (block, offset, what was there), and the block's header is put
+// back. The contents are left as they are: the console's heap does not touch them either. FS_NO_HEAP_QUEUE=1: off.
+// =============================================================================================
+extern std::string CurrentGuestCallChain(int maxFrames);
+namespace
+{
+    constexpr uint32_t HEAP_HEADER = 16, HEAP_WATCHED = 64; // bytes: entry header, and header + first contents compared
+    constexpr size_t HEAP_QUEUE_BLOCKS = 4096, HEAP_QUEUE_BYTES = 4u << 20;
+    struct FreedBlock { uint32_t heap, flags, address, size; uint8_t before[HEAP_WATCHED]; };
+    std::mutex g_freedMutex;
+    struct FreedQueue { std::deque<FreedBlock> blocks; size_t bytes = 0; };
+    std::unordered_map<uint32_t, FreedQueue> g_freed; // one per heap: a free never takes the lock of another heap
+    std::unordered_set<uint32_t> g_freedAddresses;
+    uint64_t g_freedReleased = 0, g_freedLastMoved = 0; // blocks given back; of those, no longer the last one of the heap
+
+    std::string HexBytes(const uint8_t* p, size_t n)
+    {
+        std::string s;
+        for (size_t i = 0; i < n; i++) s += fmt::format("{}{:02X}", i && i % 4 == 0 ? " " : "", p[i]);
+        return s;
+    }
+
+    uint32_t Word(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
+
+    // A big block is in a list: both neighbours must point back at it.
+    bool IsBigBlock(uint32_t address, const uint8_t* base)
+    {
+        const uint32_t entry = address - 48;
+        auto usable = [](uint32_t a) { return a >= 0x10000 && a < 0x80000000 && (a & 3) == 0; };
+        // (another thread may be changing the list this very moment: look again before calling it damaged)
+        for (int i = 0; i < 5; i++)
+        {
+            const uint32_t next = Word(base + entry), last = Word(base + entry + 4);
+            if (usable(next) && usable(last) && Word(base + next + 4) == entry && Word(base + last) == entry)
+                return true;
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        return false;
+    }
+
+    void LogBadFree(const char* what, uint32_t heap, uint32_t address, const uint8_t* base)
+    {
+        static std::atomic<int> s_n{0};
+        const int n = s_n++;
+        if (n >= 60 && (n & 255) != 0)
+            return;
+        LOGFN_WARNING("[heap] free of 0x{:08X} (heap 0x{:08X}) left out, {} ({} so far): in front {} | header {} | contents {} |{}", address, heap, what, n + 1,
+            HexBytes(base + address - 48, 32), HexBytes(base + address - HEAP_HEADER, HEAP_HEADER), HexBytes(base + address, 48), ::CurrentGuestCallChain(8));
+    }
+
+    // While a block waits the heap itself may change two things in its header, and they must stay as they are now: bytes
+    // 2-3 (size of the block in front) and bit 4 of byte 5 (last block; cleared when the heap grows behind it).
+    void CheckFreedBlock(const FreedBlock& b, uint8_t* base)
+    {
+        uint8_t* now = base + b.address - HEAP_HEADER;
+        const uint32_t watched = std::min(b.size, HEAP_WATCHED);
+        constexpr uint8_t LAST = 0x10;
+        if (((now[5] ^ b.before[5]) & LAST) != 0)
+        {
+            std::lock_guard lock(g_freedMutex);
+            g_freedLastMoved++;
+        }
+        uint32_t first = watched;
+        for (uint32_t i = 0; i < watched && first == watched; i++)
+            if (i != 2 && i != 3 && ((now[i] ^ b.before[i]) & (i == 5 ? uint8_t(~LAST) : 0xFF)) != 0) first = i;
+        if (first == watched)
+            return;
+        static std::atomic<int> s_n{0};
+        const int n = s_n++;
+        if (n < 60 || (n & 255) == 0)
+            LOGFN_WARNING("[heap] block 0x{:08X} ({} bytes) was written after it was freed, from byte {} on ({} so far): was {} | now {}", b.address, b.size - HEAP_HEADER,
+                int(first) - int(HEAP_HEADER), n + 1, HexBytes(b.before, watched), HexBytes(now, watched));
+        memcpy(now, b.before, 2);
+        now[4] = b.before[4];
+        now[5] = uint8_t((b.before[5] & ~LAST) | (now[5] & LAST));
+        memcpy(now + 6, b.before + 6, HEAP_HEADER - 6);
+    }
+}
+
+PPC_FUNC_IMPL(__imp__sub_8299C8D0);
+PPC_FUNC(sub_8299C8D0)
+{
+    static const bool s_off = getenv("FS_NO_HEAP_QUEUE") != nullptr;
+    const uint32_t heap = ctx.r3.u32, flags = ctx.r4.u32, address = ctx.r5.u32;
+    if (s_off || address == 0)
+    {
+        __imp__sub_8299C8D0(ctx, base);
+        return;
+    }
+    {
+        std::lock_guard lock(g_freedMutex);
+        if (g_freedAddresses.count(address) != 0)
+        {
+            LogBadFree("it was freed already", heap, address, base);
+            ctx.r3.u64 = 1;
+            return;
+        }
+    }
+    const uint8_t* header = base + address - HEAP_HEADER;
+    if ((header[5] & 0x08) != 0 && !IsBigBlock(address, base))
+    {
+        LogBadFree("its header is damaged", heap, address, base);
+        ctx.r3.u64 = 1;
+        return;
+    }
+    const uint32_t size = (uint32_t(header[0]) << 8 | header[1]) * 16;
+    // (bit 3 of byte 5: a big block with memory of its own)
+    // (bit 0 of the flags: the caller does the locking, so the free cannot be moved to another moment)
+    const bool unlocked = ((flags | Word(base + heap + 24)) & 1) != 0;
+    if ((header[5] & 0x08) != 0 || unlocked || size < HEAP_HEADER || size > 0x10000)
+    {
+        __imp__sub_8299C8D0(ctx, base);
+        return;
+    }
+    if ((header[5] & 0x10) == 0) // not the last one: the next header knows this block's size
+    {
+        const uint8_t* next = header + size;
+        const uint32_t back = (uint32_t(next[2]) << 8 | next[3]) * 16;
+        static std::atomic<int> s_n{0};
+        if (back != size && s_n++ < 40)
+            LOGFN_WARNING("[heap] the header behind block 0x{:08X} ({} bytes) is damaged: {} | end of the block {}", address, size - HEAP_HEADER, HexBytes(next, 32), HexBytes(next - 32, 32));
+    }
+    std::vector<FreedBlock> leaving;
+    {
+        std::lock_guard lock(g_freedMutex);
+        FreedBlock b{ heap, flags, address, size, {} };
+        memcpy(b.before, header, std::min(size, HEAP_WATCHED));
+        FreedQueue& q = g_freed[heap];
+        q.blocks.push_back(b);
+        g_freedAddresses.insert(address);
+        q.bytes += size;
+        while (q.blocks.size() > HEAP_QUEUE_BLOCKS || q.bytes > HEAP_QUEUE_BYTES)
+        {
+            leaving.push_back(q.blocks.front());
+            g_freedAddresses.erase(q.blocks.front().address);
+            q.bytes -= q.blocks.front().size;
+            q.blocks.pop_front();
+            if (++g_freedReleased == 1000 || g_freedReleased % 50000 == 0)
+                LOGFN("[heap] {} blocks given back so far, {} of them no longer the last one; {} heaps", g_freedReleased, g_freedLastMoved, g_freed.size());
+        }
+    }
+    for (const FreedBlock& b : leaving)
+    {
+        CheckFreedBlock(b, base);
+        ctx.r3.u64 = b.heap; ctx.r4.u64 = b.flags; ctx.r5.u64 = b.address;
+        __imp__sub_8299C8D0(ctx, base);
+    }
+    ctx.r3.u64 = 1;
 }

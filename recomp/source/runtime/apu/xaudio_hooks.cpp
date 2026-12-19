@@ -33,6 +33,9 @@ PPC_FUNC(sub_82D29FD8)
         LOGFN("[audio] game's XAudio2 thread {} priority nice -19: {}", gettid(), r == 0 ? "ok" : strerror(errno));
         extern void KeepAudioThreadOffSlowCores(); // (apu/driver/sdl2_driver.cpp: phones with much slower small cores)
         KeepAudioThreadOffSlowCores();
+        extern std::atomic<clockid_t> g_mixerClock;
+        clockid_t clock{}, none{};
+        if (pthread_getcpuclockid(pthread_self(), &clock) == 0) g_mixerClock.compare_exchange_strong(none, clock);
 #elif defined(_WIN32)
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         LOGN("[audio] game's XAudio2 thread priority raised");
