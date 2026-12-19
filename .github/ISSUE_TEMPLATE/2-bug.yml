@@ -39,9 +39,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Commit you built
-      description: The output of `git rev-parse --short HEAD`.
-      placeholder: "8fb9b5f"
+      label: App version / Versión de la app
+      description: In the phone's settings, under Apps, Forgotten Sands Mali. / En los ajustes del teléfono, en Aplicaciones, Forgotten Sands Mali.
+      placeholder: "1.4.8-mali.2"
     validations:
       required: true
 

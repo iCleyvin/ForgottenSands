@@ -8,10 +8,60 @@ Un fork de [retrogameworld/ForgottenSands](https://github.com/retrogameworld/For
 que arranca, y se juega bien, en GPU Mali con Vulkan 1.1. Todo el trabajo duro, la recompilación y el port, es suyo; este fork solo añade
 lo que necesitaba nuestro teléfono. No es oficial ni tiene relación con Ubisoft.
 
-**Necesitas tu propio disco de Xbox 360.** Aquí no hay nada del juego: ni datos, ni ejecutable, ni código traducido.
+**Necesitas tu propio disco de Xbox 360.** En este repositorio no hay nada del juego: ni datos, ni ejecutable, ni código traducido.
+La app, como la del proyecto original, lleva el programa del juego traducido para móviles; sin los archivos de tu disco no hace nada.
 
 Teléfono de pruebas: Tecno Pova 5 (Helio G99, Mali-G57 MC2, 8 GB, Android 14), con la imagen enviada a un GamePad de
 Wii U a 854x480.
+
+## Instalar
+
+Necesitas un teléfono Android, la imagen de tu propio disco de Xbox 360 (`.iso`) y unos 15 minutos. No hace falta saber de informática.
+
+**[port.cleyvin.dev](https://port.cleyvin.dev/#forgotten-sands) te lleva de la mano**, en español o en inglés. Son estos mismos pasos:
+
+1. **Instala la app.** En el teléfono, descarga `ForgottenSands-Mali.apk` de la [última versión](https://github.com/iCleyvin/ForgottenSands/releases/latest)
+   y ábrelo. Android avisa de que no viene de Play Store: toca **Ajustes**, activa **Permitir de esta fuente** y vuelve atrás.
+2. **Prepara tu copia.** Abre [port.cleyvin.dev](https://port.cleyvin.dev/#forgotten-sands) en Windows, Linux, Mac o en el mismo teléfono y carga tu
+   `.iso`. Comprueba que es el disco correcto y guarda **`ForgottenSands.iso`**. No se sube nada: todo ocurre en tu equipo.
+3. **Ponlo en el teléfono**, en esta carpeta (sáltate esto si hiciste el paso 2 en el teléfono):
+
+   ```
+   Almacenamiento interno/Download/ForgottenSands.iso
+   ```
+
+   Con el cable USB: desbloquea el teléfono, toca el aviso de USB y elige **Transferir archivos**. El teléfono aparece en
+   *Este equipo* en Windows, o en el administrador de archivos en Linux. En algunos, `Download` se llama *Descargas*.
+4. **Abre Forgotten Sands Mali**, toca **Elegir el archivo** y elige `ForgottenSands.iso`. Tarda unos minutos, solo una vez.
+   Toca **Jugar**. Ya puedes borrar `ForgottenSands.iso`.
+
+| Necesita | |
+|---|---|
+| Android | 11 o más nuevo |
+| Procesador | De 64 bits, de 2018 en adelante aproximadamente (ARMv8.2) |
+| Gráficos | Vulkan 1.1. Hecho para Mali; otras GPU no están probadas |
+| Memoria | Probado con 8 GB. Con menos puede no alcanzar |
+| Espacio libre | 10 GB mientras se instala, 5 GB después |
+
+**Si va lento**, entra en **Ajustes**, **Resolución** y elige la que termina en «para móviles modestos».
+Los teléfonos modestos ya empiezan con ella.
+
+**El juego sale en el idioma de tu teléfono** si el disco lo trae (español, inglés, francés, alemán, italiano o neerlandés). Se cambia en **Ajustes**, **Idioma del juego**.
+
+**Si algo falla**, [cuéntanoslo aquí](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Desinstalar la app borra el juego y tus partidas.
+
+<details>
+<summary>Sin el archivo único: copiar la carpeta del juego con cable</summary>
+
+La página también puede guardar una carpeta llamada `game` (en «Otra forma de guardarlo»; hace falta Chrome, Edge u otro navegador Chromium).
+Abre la app una vez y copia la carpeta entera en:
+
+```
+Almacenamiento interno/Android/data/dev.cleyvin.forgottensands/files/game
+```
+
+Algunos teléfonos no dejan entrar en `Android/data`, ni siquiera con cable. El archivo único sirve en todos.
+</details>
 
 ## Hecho para móviles modestos
 
@@ -20,7 +70,7 @@ que conocemos pasó de unos 15 a 27 fps **con todos los efectos puestos**. Lo lo
 más abajo están los cambios de velocidad con los fps que dio cada uno en ese móvil.
 
 **¿Tienes un móvil con Mali? Pruébalo y [cuéntanos cómo te va](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), bien o mal.** Solo lo hemos
-probado en un teléfono, así que cada informe ayuda. Tienes que compilarlo tú, con tu propio disco (mira [Compilar](#compilar)).
+probado en un teléfono, así que cada informe ayuda.
 
 ## Estado
 

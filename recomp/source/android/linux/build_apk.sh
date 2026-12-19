@@ -14,12 +14,14 @@ mkdir -p "$OUT"; cd "$OUT"
 rm -rf classes dex lib res_c gen && mkdir -p classes dex lib/arm64-v8a res_c gen
 rm -f base.apk unsigned.apk aligned.apk
 echo "[apk] resources"
+mkdir -p assets/licenses
+cp "$FS_ROOT/repo/LICENSE" "$FS_ROOT/repo/recomp/THIRD_PARTY.md" assets/licenses/
 sed ${APP_LABEL:+-e "s|android:label=\"Forgotten Sands Mali\"|android:label=\"$APP_LABEL\"|"} -e '' "$A/app/AndroidManifest.xml" > AndroidManifest.xml
 "$BUILD_TOOLS/aapt2" compile --dir "$A/app/res" -o res_c/res.zip
-"$BUILD_TOOLS/aapt2" link -o base.apk -I "$PLATFORM_JAR" --manifest AndroidManifest.xml --java gen res_c/res.zip \
+"$BUILD_TOOLS/aapt2" link -o base.apk -I "$PLATFORM_JAR" --manifest AndroidManifest.xml --java gen --custom-package com.fsrecomp.forgottensands -A assets res_c/res.zip \
     --min-sdk-version 30 --target-sdk-version 34 ${DEBUGGABLE:+--debug-mode} ${APP_ID:+--rename-manifest-package "$APP_ID"}
 echo "[apk] java"
-find "$SDL_JAVA" "$A/app/src" -name '*.java' > sources.txt
+find "$SDL_JAVA" "$A/app/src" gen -name '*.java' > sources.txt
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -cp "$PLATFORM_JAR" -d classes @sources.txt
 find classes -name '*.class' > classes.txt
 "$JAVA_HOME/bin/java" -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --lib "$PLATFORM_JAR" --min-api 30 --output dex @classes.txt

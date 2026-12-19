@@ -124,7 +124,7 @@ public class GameActivity extends SDLActivity {
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setPadding(Math.round(12 * dp), 0, 0, 0);
         TextView title = new TextView(this);
-        title.setText("Achievement unlocked");
+        title.setText(R.string.achievement_unlocked);
         title.setTextColor(0xFFD8B060);
         title.setTextSize(12);
         final TextView name = new TextView(this);

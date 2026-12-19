@@ -9,8 +9,58 @@ starts, and plays well, on Mali GPUs with Vulkan 1.1. All the hard work, the rec
 what our phone needed. Unofficial, not affiliated with Ubisoft.
 
 **You need your own Xbox 360 disc.** Nothing of the game is in this repository: no data, no executable, no translated code.
+The app, like the original project's, carries the game's program translated for phones; without the files of your disc it does nothing.
 
 Test device: Tecno Pova 5 (Helio G99, Mali-G57 MC2, 8 GB, Android 14), streamed to a Wii U GamePad at 854x480.
+
+## Install
+
+You need an Android phone, your own Xbox 360 disc image (`.iso`) and about 15 minutes. No technical knowledge needed.
+
+**[port.cleyvin.dev](https://port.cleyvin.dev/#forgotten-sands) walks you through all of it**, in English or Spanish. These are the same steps:
+
+1. **Install the app.** On the phone, download `ForgottenSands-Mali.apk` from the [latest release](https://github.com/iCleyvin/ForgottenSands/releases/latest)
+   and open it. Android warns that it is not from the Play Store: tap **Settings**, turn on **Allow from this source** and go back.
+2. **Prepare your copy.** Open [port.cleyvin.dev](https://port.cleyvin.dev/#forgotten-sands) on Windows, Linux, Mac or the phone itself and load your
+   `.iso`. It checks that it is the right disc and saves **`ForgottenSands.iso`**. Nothing is uploaded: it all happens on your device.
+3. **Put it on the phone**, in this folder (skip this if you did step 2 on the phone):
+
+   ```
+   Internal storage/Download/ForgottenSands.iso
+   ```
+
+   With a USB cable: unlock the phone, tap the USB notification and choose **File transfer**. The phone then shows up in
+   *This PC* on Windows, or in the file manager on Linux.
+4. **Open Forgotten Sands Mali**, tap **Choose the file** and pick `ForgottenSands.iso`. It takes a few minutes, only once.
+   Tap **Play**. You can now delete `ForgottenSands.iso`.
+
+| It needs | |
+|---|---|
+| Android | 11 or newer |
+| Processor | 64-bit, from about 2018 on (ARMv8.2) |
+| Graphics | Vulkan 1.1. Made for Mali; other GPUs are not tested |
+| Memory | Tested with 8 GB. Less may not be enough |
+| Free space | 10 GB while installing, 5 GB afterwards |
+
+**If it runs slowly**, go to **Settings**, **Resolution** and choose the one that ends in "for budget phones".
+Budget phones start with it already.
+
+**The game starts in your phone's language** if the disc has it (English, Spanish, French, German, Italian or Dutch). Change it in **Settings**, **Language of the game**.
+
+**If something fails**, [tell us here](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Uninstalling the app deletes the game and your saves.
+
+<details>
+<summary>Without the single file: copying the game's folder by cable</summary>
+
+The page can also save a folder called `game` (in "Another way to save it"; needs Chrome, Edge or another Chromium browser).
+Open the app once, then copy the whole folder to:
+
+```
+Internal storage/Android/data/dev.cleyvin.forgottensands/files/game
+```
+
+Some phones do not let you into `Android/data`, not even by cable. The single file works on all of them.
+</details>
 
 ## Made for budget phones
 
@@ -19,7 +69,7 @@ from about 15 to 27 fps **with every effect left on**. We got there by removing 
 speed changes are listed below with the fps each one gave on that phone.
 
 **Have a Mali phone? Try it and [tell us how it runs](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), good or bad.** We have only tested one
-phone, so every report helps. You need to build it yourself, with your own disc (see [Building](#building)).
+phone, so every report helps.
 
 ## Status
 

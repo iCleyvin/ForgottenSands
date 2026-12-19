@@ -2,7 +2,8 @@
 
 > **This is a fork that makes the Android port run on Mali GPUs (Vulkan 1.1).** What changed, how it performs and what
 > is missing: [README-MALI.md](README-MALI.md) · [en español](README-MALI.es.md) ·
-> [website](https://icleyvin.github.io/ForgottenSands/). Everything below is the original project's README; its downloads are the original's, not this fork's.
+> [website](https://icleyvin.github.io/ForgottenSands/).
+> **To play: [install it step by step](README-MALI.md#install) · [instálalo paso a paso](README-MALI.es.md#instalar).** Everything below is the original project's README; its downloads are the original's, not this fork's.
 > The pictures of the game in `pc-fix` and `odin-winlator` are replaced here by our own.
 
 Unofficial fan projects for **Prince of Persia: The Forgotten Sands**: native ports of the Xbox 360 version for PC and

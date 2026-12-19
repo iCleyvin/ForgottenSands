@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,18 +18,50 @@ import java.util.List;
 public final class IsoUnpacker {
     public interface Progress { void update(long done, long total); }
 
+    /** What is wrong with a disc image. */
+    public enum Problem { NOT_A_DISC, TRUNCATED, DAMAGED }
+
+    public static final class DiscException extends IOException {
+        public final Problem problem;
+        DiscException(Problem problem) { super(problem.name()); this.problem = problem; }
+    }
+
     private static final long SECTOR = 2048;
     private static final long[] PARTITIONS = { 0L, 0x2080000L, 0xFD90000L, 0x18300000L };
+    private static final int MAX_DEPTH = 32;
+    private static final String EXECUTABLE = "default.xex";
+    /** SHA-256 of the executable the game's code was translated from (main.cpp checks the same file by its XXH3). */
+    private static final String SUPPORTED = "b2b1593e27b99bae4974e084fefcb069e9436d017144e6268e102e3163c806ac";
 
     private final FileChannel ch;
-    private final Progress progress;
-    private long base, total, done;
+    private final long base, root, rootSize, total;
+    private Progress progress;
+    private long done;
 
-    private IsoUnpacker(FileChannel ch, Progress progress) { this.ch = ch; this.progress = progress; }
+    public IsoUnpacker(FileChannel ch) throws IOException {
+        this.ch = ch;
+        base = findPartition();
+        ByteBuffer volume = read(base + 0x10000, 28);
+        root = volume.getInt(20) & 0xFFFFFFFFL;
+        rootSize = volume.getInt(24) & 0xFFFFFFFFL;
+        total = measure(root, rootSize, 0);
+    }
 
-    /** Copies every file of the disc image into {@code to}. Throws with a readable message on failure. */
-    public static void unpack(FileChannel ch, File to, Progress progress) throws IOException {
-        new IsoUnpacker(ch, progress).run(to);
+    /** The bytes its files take. */
+    public long size() { return total; }
+
+    /** Whether it is the game, in the release this app was made from. */
+    public boolean isSupportedGame() throws IOException {
+        for (Entry e : dir(root, rootSize))
+            if (!e.dir && e.name.equalsIgnoreCase(EXECUTABLE)) return SUPPORTED.equals(sha256(e));
+        return false;
+    }
+
+    /** Copies every file of the disc image into {@code to}. */
+    public void unpack(File to, Progress progress) throws IOException {
+        this.progress = progress;
+        done = 0;
+        copyDir(root, rootSize, to, 0);
     }
 
     private static final class Entry { String name; long sector, size; boolean dir; }
@@ -36,25 +70,30 @@ public final class IsoUnpacker {
         ByteBuffer b = ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN);
         while (b.hasRemaining()) {
             int r = ch.read(b, pos + b.position());
-            if (r < 0) throw new IOException("the disc image ends early (incomplete dump?)");
+            if (r < 0) throw new DiscException(Problem.TRUNCATED);
         }
         b.flip();
         return b;
     }
 
-    private void run(File to) throws IOException {
-        ByteBuffer v = null;
-        base = -1;
+    private long findPartition() throws IOException {
         for (long p : PARTITIONS) {
             if (p + 0x10000 + 28 > ch.size()) continue;
-            ByteBuffer b = read(p + 0x10000, 28);
-            if (new String(b.array(), 0, 20, "US-ASCII").equals("MICROSOFT*XBOX*MEDIA")) { base = p; v = b; break; }
+            if (new String(read(p + 0x10000, 28).array(), 0, 20, "US-ASCII").equals("MICROSOFT*XBOX*MEDIA")) return p;
         }
-        if (base < 0) throw new IOException("this is not an Xbox 360 game disc image");
-        long root = v.getInt(20) & 0xFFFFFFFFL, rootSize = v.getInt(24) & 0xFFFFFFFFL;
-        total = measure(root, rootSize, 0);
-        done = 0;
-        copyDir(root, rootSize, to, 0);
+        throw new DiscException(Problem.NOT_A_DISC);
+    }
+
+    private String sha256(Entry e) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(read(base + e.sector * SECTOR, (int) e.size));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest.digest()) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (NoSuchAlgorithmException impossible) { // every Android has it
+            throw new IllegalStateException(impossible);
+        }
     }
 
     private List<Entry> dir(long sector, long size) throws IOException {
@@ -81,15 +120,19 @@ public final class IsoUnpacker {
         return !n.isEmpty() && !n.equals(".") && !n.equals("..") && n.indexOf('/') < 0 && n.indexOf('\\') < 0 && n.indexOf(':') < 0;
     }
 
+    /** Adds up the files, and makes sure none ends past the image: better to know before copying 5 GB. */
     private long measure(long sector, long size, int depth) throws IOException {
-        if (depth > 32) return 0;
+        if (depth > MAX_DEPTH) throw new DiscException(Problem.DAMAGED);
         long t = 0;
-        for (Entry e : dir(sector, size)) t += e.dir ? measure(e.sector, e.size, depth + 1) : e.size;
+        for (Entry e : dir(sector, size)) {
+            if (!e.dir && base + e.sector * SECTOR + e.size > ch.size()) throw new DiscException(Problem.TRUNCATED);
+            t += e.dir ? measure(e.sector, e.size, depth + 1) : e.size;
+        }
         return t;
     }
 
     private void copyDir(long sector, long size, File to, int depth) throws IOException {
-        if (depth > 32) throw new IOException("the disc image is damaged");
+        if (depth > MAX_DEPTH) throw new DiscException(Problem.DAMAGED);
         to.mkdirs();
         for (Entry e : dir(sector, size)) {
             if (!safe(e.name)) continue;
@@ -99,7 +142,7 @@ public final class IsoUnpacker {
                 long pos = base + e.sector * SECTOR, left = e.size;
                 while (left > 0) {
                     long n = ch.transferTo(pos, Math.min(left, 8L << 20), oc);
-                    if (n <= 0) throw new IOException("the disc image ends early (incomplete dump?)");
+                    if (n <= 0) throw new DiscException(Problem.TRUNCATED);
                     pos += n; left -= n; done += n;
                     if (progress != null) progress.update(done, total);
                 }
@@ -110,8 +153,10 @@ public final class IsoUnpacker {
     /** PC test: java IsoUnpacker <disc.iso> <out folder> */
     public static void main(String[] args) throws IOException {
         try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(args[0], "r")) {
+            IsoUnpacker iso = new IsoUnpacker(f.getChannel());
+            System.out.println(iso.size() + " bytes, supported: " + iso.isSupportedGame());
             final long[] last = { -1 };
-            unpack(f.getChannel(), new File(args[1]), (d, t) -> {
+            iso.unpack(new File(args[1]), (d, t) -> {
                 long pct = t > 0 ? d * 100 / t : 0;
                 if (pct / 10 != last[0] / 10) { last[0] = pct; System.out.println(pct + "%"); }
             });

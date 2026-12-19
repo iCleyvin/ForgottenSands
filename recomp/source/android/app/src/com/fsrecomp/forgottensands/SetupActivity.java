@@ -2,6 +2,7 @@ package com.fsrecomp.forgottensands;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -17,6 +18,9 @@ import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.os.StatFs;
+import android.provider.DocumentsContract;
+import android.text.format.Formatter;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -72,21 +76,12 @@ public class SetupActivity extends Activity {
             showStart();
             return;
         }
-        LinearLayout layout = column();
-        text = label("", 20, Color.WHITE);
-        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(1000);
-        bar.setVisibility(ProgressBar.INVISIBLE);
-        layout.addView(text);
-        layout.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        setContentView(layout);
-
         // a disc image already copied into the app's folder (for example with a PC over USB) is used as it is
         File[] list = files.listFiles();
         if (list != null)
             for (File f : list)
                 if (f.isFile() && f.getName().toLowerCase().endsWith(".iso")) {
-                    unpack(Uri.fromFile(f), f.getName());
+                    unpack(Uri.fromFile(f));
                     return;
                 }
         askForIso();
@@ -159,6 +154,12 @@ public class SetupActivity extends Activity {
         sel = 0;
     }
 
+    /** Nine tenths of a small screen; on a large one, no wider than a line that is easy to read. */
+    private int menuWidth() {
+        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
+        return Math.min(screen.widthPixels * 9 / 10, Math.round(640 * screen.density));
+    }
+
     private void addButton(LinearLayout to, Button b, int width) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 10, 0, 10);
@@ -191,15 +192,15 @@ public class SetupActivity extends Activity {
             layout.addView(iv, new LinearLayout.LayoutParams(220, 240));
             offerHomeScreenIcon(gameIcon);
         }
-        layout.addView(label("Forgotten Sands Recompiled", 30, SAND));
-        TextView sub = label("Unofficial recompilation. Uses your own copy of the game.", 15, 0xFF9A9288);
+        layout.addView(label(getString(R.string.app_title), 30, SAND));
+        TextView sub = label(getString(R.string.tagline), 15, 0xFF9A9288);
         sub.setPadding(0, 6, 0, 36);
         layout.addView(sub);
-        Button play = button("Play", v -> startGame());
+        Button play = button(getString(R.string.play), v -> startGame());
         addButton(buttons, play, width);
-        addButton(buttons, button("Achievements", v -> showAchievements()), width);
-        addButton(buttons, button("Settings", v -> showSettings()), width);
-        addButton(buttons, button("Quit", v -> finish()), width);
+        addButton(buttons, button(getString(R.string.achievements), v -> showAchievements()), width);
+        addButton(buttons, button(getString(R.string.settings), v -> showSettings()), width);
+        addButton(buttons, button(getString(R.string.quit), v -> finish()), width);
         setContentView(root);
         select(menu.indexOf(play));
     }
@@ -259,7 +260,7 @@ public class SetupActivity extends Activity {
             for (int i = 0; i + 1 < valueNamePairs.length; i += 2) { values.add(valueNamePairs[i]); names.add(valueNamePairs[i + 1]); }
             String now = settings.get(key, fallback);
             index = values.indexOf(now);
-            if (index < 0) { values.add(0, now); names.add(0, now + " (from the settings file)"); index = 0; }
+            if (index < 0) { values.add(0, now); names.add(0, now + getString(R.string.from_file)); index = 0; }
         }
 
         String text() { return title + ":   " + names.get(index); }
@@ -278,15 +279,33 @@ public class SetupActivity extends Activity {
 
     private String customDriverName() {
         GpuDriver.Info d = GpuDriver.installed(this);
-        return d == null ? "Custom (choose a .zip below first)" : "Custom (experimental): " + d.name;
+        return d == null ? getString(R.string.driver_custom_missing) : getString(R.string.driver_custom, d.name);
     }
 
     // The button that changes a setting (Android's BUTTON_A, the bottom face button), named as the chosen button
     // pictures name it: B on an Odin, A on an Xbox pad, Cross on a PlayStation pad.
     private String settingsHelpText() {
         String style = settings.get("button_style", "odin");
-        String name = style.equals("xbox") ? "A" : style.equals("playstation") ? "Cross" : "B";
-        return name + " or left / right changes a setting. Saved right away, used when the game starts.";
+        String name = style.equals("xbox") ? "A" : style.equals("playstation") ? getString(R.string.cross) : "B";
+        return getString(R.string.settings_help, name);
+    }
+
+    /** What the Resolution setting offers on a screen of this size, as value and name pairs. */
+    private String[] resolutions(int width, int height) {
+        List<String> pairs = new ArrayList<>();
+        pairs.add("auto");
+        pairs.add(getString(R.string.resolution_auto));
+        String screen = width + "x" + height, light = FirstSetup.lightResolution(width, height);
+        boolean small = screen.equals(light);
+        pairs.add(screen);
+        pairs.add(getString(small ? R.string.resolution_screen_small : R.string.resolution_screen, screen));
+        pairs.add("1280x720");
+        pairs.add(getString(R.string.resolution_console));
+        if (!small) {
+            pairs.add(light);
+            pairs.add(getString(R.string.resolution_light, light));
+        }
+        return pairs.toArray(new String[0]);
     }
 
     private void showSettings() {
@@ -297,91 +316,83 @@ public class SetupActivity extends Activity {
         Rect screen = getWindowManager().getCurrentWindowMetrics().getBounds();
         int sw = Math.max(screen.width(), screen.height()), sh = Math.min(screen.width(), screen.height());
         Option[] options = {
-            new Option("resolution", "Resolution", true, "auto",
-                "auto", "Automatic, up to 1600x900 (steady 60)",
-                sw + "x" + sh, "Screen size, " + sw + "x" + sh + (sh < 720 ? " (fastest, below the console's 720 lines)" : " (sharpest, can dip below 60)"),
-                "1280x720", "1280x720 (fastest, like the console)"),
-            new Option("fps_limit", "Frame rate", false, "0",
-                "60", "60 fps (console rate)",
-                "30", "30 fps (saves battery)",
-                "120", "120 fps (if the device keeps up)",
-                "0", "No limit"),
-            new Option("antialiasing", "Smooth edges", true, "fxaa_extreme",
-                "fxaa_extreme", "Best",
-                "fxaa", "Fast",
-                "off", "Off"),
-            new Option("button_style", "Button pictures", true, "odin",
-                "odin", "A right, B bottom, X top, Y left (AYN Odin)",
-                "xbox", "A bottom, B right, X left, Y top (Xbox)",
-                "playstation", "PlayStation symbols"),
-            new Option("touch_controls", "Touch controls", true, "auto",
-                "auto", "When no controller is used",
-                "on", "Always",
-                "off", "Off"),
-            new Option("touch_camera_speed", "Touch camera speed", true, "normal",
-                "normal", "Normal",
-                "slow", "Slow",
-                "fast", "Fast"),
-            new Option("touch_camera_invert", "Touch camera invert", true, "off",
-                "off", "Off",
-                "vertical", "Up-down",
-                "horizontal", "Left-right",
-                "both", "Both"),
-            new Option("vibration", "Vibration", false, "true",
-                "true", "On",
-                "false", "Off"),
-            new Option("show_fps", "Show frame rate", false, "false",
-                "false", "Off",
-                "true", "On (top left corner)"),
+            new Option("language", getString(R.string.game_language), false, FirstSetup.ENGLISH, FirstSetup.LANGUAGES),
+            new Option("resolution", getString(R.string.resolution), true, "auto", resolutions(sw, sh)),
+            new Option("fps_limit", getString(R.string.frame_rate), false, "0",
+                "60", getString(R.string.fps_60),
+                "30", getString(R.string.fps_30),
+                "120", getString(R.string.fps_120),
+                "0", getString(R.string.fps_free)),
+            new Option("antialiasing", getString(R.string.smooth_edges), true, "fxaa_extreme",
+                "fxaa_extreme", getString(R.string.best),
+                "fxaa", getString(R.string.fast_option),
+                "off", getString(R.string.off)),
+            new Option("button_style", getString(R.string.button_pictures), true, "odin",
+                "odin", getString(R.string.buttons_odin),
+                "xbox", getString(R.string.buttons_xbox),
+                "playstation", getString(R.string.buttons_playstation)),
+            new Option("touch_controls", getString(R.string.touch_controls), true, "auto",
+                "auto", getString(R.string.touch_auto),
+                "on", getString(R.string.always),
+                "off", getString(R.string.off)),
+            new Option("touch_camera_speed", getString(R.string.touch_speed), true, "normal",
+                "normal", getString(R.string.normal),
+                "slow", getString(R.string.slow),
+                "fast", getString(R.string.fast_camera)),
+            new Option("touch_camera_invert", getString(R.string.touch_invert), true, "off",
+                "off", getString(R.string.off),
+                "vertical", getString(R.string.invert_vertical),
+                "horizontal", getString(R.string.invert_horizontal),
+                "both", getString(R.string.both)),
+            new Option("vibration", getString(R.string.vibration), false, "true",
+                "true", getString(R.string.on),
+                "false", getString(R.string.off)),
+            new Option("show_fps", getString(R.string.show_fps), false, "false",
+                "false", getString(R.string.off),
+                "true", getString(R.string.show_fps_on)),
             // Step 38d: a custom Vulkan driver (Mesa Turnip) for Adreno 6xx devices, see GpuDriver
-            new Option("gpu_driver", "GPU driver", true, "system",
-                "system", "System (the device's own)",
+            new Option("gpu_driver", getString(R.string.gpu_driver), true, "system",
+                "system", getString(R.string.driver_system),
                 "custom", customDriverName()),
         };
         LinearLayout layout = column();
-        TextView head = label("Settings", 28, SAND);
+        TextView head = label(getString(R.string.settings), 28, SAND);
         head.setPadding(0, 0, 0, 24);
+        layout.setPadding(0, 48, 0, 48);
         layout.addView(head);
         for (Option o : options) {
             final Option opt = o;
             o.button = button(o.text(), v -> opt.step(1));
             o.button.setTag(o);
             o.button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            addButton(layout, o.button, 1100);
+            addButton(layout, o.button, menuWidth());
         }
-        Button pick = button(GpuDriver.installed(this) == null ? "Choose a custom GPU driver (.zip) ..." : "Replace the custom GPU driver (.zip) ...", v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            startActivityForResult(i, PICK_GPU_DRIVER);
+        Button pick = button(GpuDriver.installed(this) == null ? getString(R.string.driver_choose) : getString(R.string.driver_replace), v -> {
+            pickFile(PICK_GPU_DRIVER);
         });
         pick.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        addButton(layout, pick, 1100);
+        addButton(layout, pick, menuWidth());
         // Step 38f (the tester): clears only the achievements' unlock file (user/achievements/unlocked.txt), never a save
-        Button reset = button("Reset achievements ...", v -> new AlertDialog.Builder(this)
-            .setTitle("Reset achievements?")
-            .setMessage("This clears all achievements. Your game saves are not touched.")
-            .setPositiveButton("Reset", (d, w) -> {
+        Button reset = button(getString(R.string.reset_achievements), v -> new AlertDialog.Builder(this)
+            .setTitle(getString(R.string.reset_title))
+            .setMessage(getString(R.string.reset_message))
+            .setPositiveButton(getString(R.string.reset_confirm), (d, w) -> {
                 File dir = achievementsDir();
                 new File(dir, "unlocked.txt").delete();
                 new File(dir, "unlocked.txt.new").delete();
-                android.widget.Toast.makeText(this, "Achievements cleared", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, getString(R.string.reset_done), android.widget.Toast.LENGTH_SHORT).show();
             })
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(getString(R.string.cancel), null)
             .show());
         reset.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        addButton(layout, reset, 1100);
-        addButton(layout, button("Back", v -> showStart()), 1100);
+        addButton(layout, reset, menuWidth());
+        addButton(layout, button(getString(R.string.back), v -> showStart()), menuWidth());
         settingsHelp = label(settingsHelpText(), 14, 0xFF9A9288);
         settingsHelp.setPadding(0, 24, 0, 0);
         layout.addView(settingsHelp);
         // Step 37v (the tester, S26: "why no fps option"): the list is taller than a phone screen in landscape; centred and
         // not scrollable, its first and last options (Resolution, Frame rate ... Show frame rate) were cut off.
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.BLACK);
-        scroll.addView(layout, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        setContentView(scrolling(layout));
         select(0);
     }
 
@@ -419,11 +430,11 @@ public class SetupActivity extends Activity {
 
         LinearLayout layout = column();
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView head = label("Achievements", 28, SAND);
+        TextView head = label(getString(R.string.achievements), 28, SAND);
         layout.addView(head);
-        Button back = button("Back", v -> showStart());
+        Button back = button(getString(R.string.back), v -> showStart());
         if (list == null || list.length() == 0) {
-            TextView t = label("The list appears after the game has been started once.", 17, Color.WHITE);
+            TextView t = label(getString(R.string.achievements_empty), 17, Color.WHITE);
             t.setPadding(0, 40, 0, 40);
             layout.addView(t);
             addButton(layout, back, 560);
@@ -447,7 +458,7 @@ public class SetupActivity extends Activity {
                 if (when != null) { got++; gsGot += g; }
                 rows.addView(achievementRow(dir, a, when, g, date));
             }
-        TextView sum = label(got + " of " + total + " unlocked   ·   " + gsGot + " of " + gs + " G", 16, 0xFFB8B0A4);
+        TextView sum = label(getString(R.string.achievements_total, got, total, gsGot, gs), 16, 0xFFB8B0A4);
         sum.setPadding(0, 6, 0, 14);
         layout.addView(sum);
         addButton(layout, back, 560);
@@ -487,12 +498,12 @@ public class SetupActivity extends Activity {
         texts.setPadding(24, 0, 16, 0);
         boolean secret = a.optBoolean("secret") && !open;
         TextView name = new TextView(this);
-        name.setText(secret ? "Secret achievement" : a.optString("name"));
+        name.setText(secret ? getString(R.string.secret) : a.optString("name"));
         name.setTextColor(open ? SAND : 0xFFE0DAD0);
         name.setTextSize(17);
         TextView desc = new TextView(this);
-        String d = secret ? "Keep playing to find out." : a.optString("description");
-        if (open) d += "\nUnlocked " + date.format(new java.util.Date(when * 1000));
+        String d = secret ? getString(R.string.secret_hint) : a.optString("description");
+        if (open) d += "\n" + getString(R.string.unlocked_on, date.format(new java.util.Date(when * 1000)));
         desc.setText(d);
         desc.setTextColor(open ? 0xFFD8D0C4 : 0xFF8A847C);
         desc.setTextSize(14);
@@ -552,20 +563,55 @@ public class SetupActivity extends Activity {
 
     // ---------------------------------------------------------------- first start: the player's disc image
 
+    private static final String GUIDE = "https://port.cleyvin.dev/#forgotten-sands";
+    /** Where the guide tells the player to put the file: the picker opens there. */
+    private static final Uri DOWNLOADS = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download");
+
+    /** The first screen a player sees: what the game needs and one button to give it. */
     private void askForIso() {
-        text.setText("Forgotten Sands Recompiled\n\nChoose your own disc image of\nPrince of Persia: The Forgotten Sands (Xbox 360, .iso).\nIt is unpacked once into the app's folder (about 5 GB).");
-        new AlertDialog.Builder(this)
-            .setTitle("Game files needed")
-            .setMessage("No game files are included. Choose your own disc image (.iso) of the Xbox 360 game.")
-            .setCancelable(false)
-            .setPositiveButton("Choose .iso", (d, w) -> {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                startActivityForResult(i, PICK_ISO);
-            })
-            .setNegativeButton("Quit", (d, w) -> finish())
-            .show();
+        newScreen();
+        LinearLayout layout = column();
+        layout.setPadding(0, 16, 0, 16);
+        layout.addView(label(getString(R.string.setup_title), 26, SAND));
+        TextView steps = label(getString(R.string.setup_text), 17, Color.WHITE);
+        steps.setPadding(0, 16, 0, 16);
+        steps.setGravity(Gravity.START);
+        layout.addView(steps, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
+        addButton(layout, button(getString(R.string.setup_choose), v -> pickFile(PICK_ISO)), menuWidth());
+        LinearLayout others = new LinearLayout(this); // side by side, so that everything fits in 480 lines
+        addButton(others, button(getString(R.string.setup_help), v -> openGuide()), menuWidth() * 3 / 5);
+        addButton(others, button(getString(R.string.quit), v -> finish()), menuWidth() * 2 / 5);
+        layout.addView(others, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
+        setContentView(scrolling(layout));
+        select(0);
+    }
+
+    private ScrollView scrolling(LinearLayout layout) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.BLACK);
+        scroll.addView(layout, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    private void pickFile(int request) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        if (request == PICK_ISO) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS);
+        try {
+            startActivityForResult(i, request);
+        } catch (ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, R.string.no_file_picker, android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void openGuide() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(GUIDE)));
+        } catch (ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, GUIDE, android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
@@ -581,12 +627,12 @@ public class SetupActivity extends Activity {
                 runOnUiThread(() -> {
                     if (err == null) {
                         new GameSettings(new File(files, "settings.toml")).set("gpu_driver", "\"custom\"");
-                        new AlertDialog.Builder(this).setTitle("Custom GPU driver installed")
-                            .setMessage(n + "\n\nThe game uses it from the next start (Settings > GPU driver > System switches back). If it does not work, the game says so and uses the device's own driver.")
-                            .setPositiveButton("OK", (d, w) -> showSettings()).show();
+                        new AlertDialog.Builder(this).setTitle(getString(R.string.driver_installed))
+                            .setMessage(getString(R.string.driver_installed_text, n))
+                            .setPositiveButton(getString(R.string.ok), (d, w) -> showSettings()).show();
                     } else {
-                        new AlertDialog.Builder(this).setTitle("This is not a GPU driver package")
-                            .setMessage(err).setPositiveButton("OK", (d, w) -> showSettings()).show();
+                        new AlertDialog.Builder(this).setTitle(getString(R.string.driver_bad))
+                            .setMessage(err).setPositiveButton(getString(R.string.ok), (d, w) -> showSettings()).show();
                     }
                 });
             }).start();
@@ -598,7 +644,7 @@ public class SetupActivity extends Activity {
             askForIso();
             return;
         }
-        unpack(data.getData(), data.getData().getLastPathSegment());
+        unpack(data.getData());
     }
 
     private static void deleteTree(File f) {
@@ -609,43 +655,88 @@ public class SetupActivity extends Activity {
         f.delete();
     }
 
-    private void unpack(Uri uri, String name) {
-        text.setText("Unpacking " + name + " ...");
-        bar.setVisibility(ProgressBar.VISIBLE);
+    private void showProgress() {
+        newScreen();
+        LinearLayout layout = column();
+        text = label(getString(R.string.checking), 20, Color.WHITE);
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        layout.addView(text);
+        layout.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        setContentView(layout);
+    }
+
+    private void onUnpacked(long done, long total) {
+        final int permille = total > 0 ? (int) (done * 1000 / total) : 0;
+        if (permille == lastPermille) return;
+        lastPermille = permille;
+        runOnUiThread(() -> {
+            bar.setProgress(permille);
+            text.setText(getString(R.string.unpacking, permille / 10));
+        });
+    }
+
+    private void unpack(Uri uri) {
+        showProgress();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // Step 38: the screen stays on while unpacking
-        final File unpackMarker = new File(files, "unpack_incomplete");
-        try { unpackMarker.createNewFile(); } catch (Exception ignored) {}
         new Thread(() -> {
-            String error = null;
-            try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
-                 FileInputStream in = new FileInputStream(pfd.getFileDescriptor())) {
-                IsoUnpacker.unpack(in.getChannel(), gameDir, (done, total) -> {
-                    final int permille = total > 0 ? (int) (done * 1000 / total) : 0;
-                    if (permille != lastPermille) {
-                        lastPermille = permille;
-                        runOnUiThread(() -> { bar.setProgress(permille); text.setText("Unpacking your disc image ... " + permille / 10 + "%"); });
-                    }
-                });
-            } catch (Exception e) {
-                error = e.getMessage();
-            }
-            final String err = error;
-            if (err == null)
-                unpackMarker.delete();
+            final String error = unpackNow(uri);
             runOnUiThread(() -> {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (err == null && new File(gameDir, "default.xex").isFile()) {
-                    showStart();
-                } else {
-                    new AlertDialog.Builder(this)
-                        .setTitle("The disc image could not be unpacked")
-                        .setMessage(err != null ? err : "It has no default.xex - is it the Xbox 360 game disc?")
-                        .setPositiveButton("Choose another", (d, w) -> askForIso())
-                        .setNegativeButton("Quit", (d, w) -> finish())
-                        .show();
-                }
+                if (error == null) showUnpacked();
+                else showUnpackError(error);
             });
         }).start();
+    }
+
+    /** Checks the disc image and copies its files. Returns what went wrong, in the player's language, or null. */
+    private String unpackNow(Uri uri) {
+        final File marker = new File(files, "unpack_incomplete");
+        try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+             FileInputStream in = new FileInputStream(pfd.getFileDescriptor())) {
+            IsoUnpacker iso = new IsoUnpacker(in.getChannel());
+            if (!iso.isSupportedGame()) return getString(R.string.error_other_game);
+            long free = new StatFs(files.getPath()).getAvailableBytes();
+            if (free < iso.size())
+                return getString(R.string.error_space, Formatter.formatFileSize(this, iso.size()), Formatter.formatFileSize(this, free));
+            marker.createNewFile();
+            iso.unpack(gameDir, this::onUnpacked);
+            FirstSetup.chooseSettings(this, new File(files, "settings.toml"));
+            marker.delete();
+            return null;
+        } catch (IsoUnpacker.DiscException e) {
+            return getString(messageFor(e.problem));
+        } catch (Exception e) {
+            android.util.Log.e("FSRecomp", "unpack failed", e);
+            return getString(R.string.error_other, e.getMessage());
+        }
+    }
+
+    private static int messageFor(IsoUnpacker.Problem problem) {
+        switch (problem) {
+            case NOT_A_DISC: return R.string.error_not_a_disc;
+            case TRUNCATED: return R.string.error_truncated;
+            default: return R.string.error_damaged;
+        }
+    }
+
+    private void showUnpacked() {
+        showStart();
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.setup_done)
+            .setMessage(R.string.setup_done_text)
+            .setPositiveButton(R.string.ok, null)
+            .show();
+    }
+
+    private void showUnpackError(String error) {
+        askForIso();
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.setup_failed)
+            .setMessage(error)
+            .setPositiveButton(R.string.choose_another, (d, w) -> pickFile(PICK_ISO))
+            .setNegativeButton(R.string.cancel, null)
+            .show();
     }
 
     private void startGame() {
