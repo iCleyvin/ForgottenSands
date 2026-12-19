@@ -5,13 +5,22 @@
 [English](README-MALI.md)
 
 Un fork de [retrogameworld/ForgottenSands](https://github.com/retrogameworld/ForgottenSands) (versión de Android 1.4.8)
-que arranca en GPU Mali con Vulkan 1.1. Todo el trabajo duro, la recompilación y el port, es suyo; este fork solo añade
+que arranca, y se juega bien, en GPU Mali con Vulkan 1.1. Todo el trabajo duro, la recompilación y el port, es suyo; este fork solo añade
 lo que necesitaba nuestro teléfono. No es oficial ni tiene relación con Ubisoft.
 
 **Necesitas tu propio disco de Xbox 360.** Aquí no hay nada del juego: ni datos, ni ejecutable, ni código traducido.
 
 Teléfono de pruebas: Tecno Pova 5 (Helio G99, Mali-G57 MC2, 8 GB, Android 14), con la imagen enviada a un GamePad de
 Wii U a 854x480.
+
+## Hecho para móviles modestos
+
+Lo afinamos en un móvil de gama baja, no en uno caro: un Helio G99 con una Mali-G57 de dos núcleos. La escena más pesada
+que conocemos pasó de unos 15 a 27 fps **con todos los efectos puestos**. Lo logramos quitando trabajo inútil, y
+más abajo están los cambios de velocidad con los fps que dio cada uno en ese móvil.
+
+**¿Tienes un móvil con Mali? Pruébalo y [cuéntanos cómo te va](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), bien o mal.** Solo lo hemos
+probado en un teléfono, así que cada informe ayuda. Tienes que compilarlo tú, con tu propio disco (mira [Compilar](#compilar)).
 
 ## Estado
 
@@ -73,4 +82,5 @@ Casi todas las decisiones dependen de lo que dice la GPU, nunca del nombre del t
 ## Compilar
 
 En Linux: [LINUX.md](recomp/source/android/linux/LINUX.md). En Windows: [BUILDING.md](recomp/BUILDING.md).
-Licencia: GPL-3.0, como el original. El icono es nuestro, hecho con un generador de imágenes; no usa arte del juego.
+Licencia: GPL-3.0, como el original. El icono es un personaje nuestro, modelado en Blender;
+no usa arte del juego.

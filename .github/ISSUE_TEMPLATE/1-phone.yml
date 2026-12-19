@@ -1,0 +1,46 @@
+name: How it runs on my phone / Cómo va en mi móvil
+description: Good or bad, every phone helps / Bien o mal, cada móvil ayuda
+title: "[Phone] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying it. English or Spanish, both are fine. / Gracias por probarlo. Vale en inglés o en español.
+  - type: input
+    id: device
+    attributes:
+      label: Phone and Android version / Móvil y versión de Android
+      placeholder: "Tecno Pova 5, Android 14"
+    validations:
+      required: true
+  - type: input
+    id: chip
+    attributes:
+      label: Chip and GPU / Procesador y GPU
+      placeholder: "Helio G99, Mali-G57 MC2"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far does it get? / ¿Hasta dónde llega?
+      options:
+        - Plays well / Se juega bien
+        - Plays, but slow / Se juega, pero lento
+        - Plays, with wrong graphics or sound / Se juega, con fallos de imagen o sonido
+        - Stops during the game / Se cierra jugando
+        - Does not start / No arranca
+    validations:
+      required: true
+  - type: input
+    id: fps
+    attributes:
+      label: Fps and resolution / Fps y resolución
+      placeholder: "25 to 35, 854x480"
+  - type: textarea
+    id: notes
+    attributes:
+      label: What did you see? / ¿Qué viste?
+      description: |
+        If something failed, please attach `Android/data/dev.cleyvin.forgottensands/files/ForgottenSandsRecomp.log`.
+        Si algo falló, adjunta ese archivo. Please do not attach game files. / No adjuntes archivos del juego.

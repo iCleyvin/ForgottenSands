@@ -16,6 +16,6 @@ available from the projects below.
 
 This project's own code (`android/src`, `android/build.sh`) is under the GPL-3.0 licence in [LICENSE](LICENSE).
 
-*Prince of Persia: The Forgotten Sands* and its pictures and logos belong to Ubisoft. The app icon and start screen
-picture (`android/res/drawable-nodpi`) come from the game. No game files are included; you need your own copy of the
+*Prince of Persia: The Forgotten Sands* belongs to Ubisoft. In this fork the app icon and start screen picture
+(`android/res/drawable-nodpi`) are our own drawings. No game files are included; you need your own copy of the
 PC game.

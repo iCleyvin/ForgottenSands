@@ -14,5 +14,6 @@
     { "label": "Website", "url": "https://icleyvin.github.io/ForgottenSands/" },
     { "label": "Original project", "url": "https://github.com/retrogameworld/ForgottenSands" }
   ],
-  "notes": "Fork of retrogameworld's port for Mali GPUs with Vulkan 1.1. Tested on one phone (Mali-G57, Helio G99) at 854x480: 25 to 35 fps. Source only, no build published. Known crash after a long session. Bring your own disc."
+  "help": ["Testing on other Mali phones"],
+  "notes": "Fork of retrogameworld's port, tuned for budget phones with a Mali GPU and Vulkan 1.1. On a Helio G99 (Mali-G57) the heaviest scene went from about 15 to 27 fps with every effect on; 25 to 35 fps from a later save, at 854x480. Reports from other Mali phones are welcome. Source only, no build published. Known crash after a long session. Bring your own disc."
 }
