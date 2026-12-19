@@ -3962,7 +3962,7 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
     //   FS_RENDER_SCALE=<n>|auto (both axes), FS_RENDER_SCALE_X / FS_RENDER_SCALE_Y=<n> (per axis, win over it)
     //   auto: from the screen height (/720). FS_RESOLUTION=720p..4k and FS_RES_SCALE still work.
     {
-        auto parse = [](const char* v, float& out) { if (v && *v && strcmp(v, "auto") != 0) { out = std::clamp(float(atof(v)), 1.0f, 4.0f); return true; } return false; };
+        auto parse = [](const char* v, float& out) { if (v && *v && strcmp(v, "auto") != 0) { out = std::clamp(float(atof(v)), 0.5f, 4.0f); return true; } return false; };
         float both = 0.0f;
         bool set = parse(getenv("FS_RENDER_SCALE"), both) || parse(getenv("FS_RES_SCALE"), both);
         if (!set)
@@ -3970,7 +3970,7 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
             if (const char* r = getenv("FS_RESOLUTION"); r && *r)
                 Config::SetResolution(r);
             if (Config::Resolution == Config::ResolutionMode::Fixed)
-                both = std::clamp(float(Config::RenderHeight) / 720.0f, 1.0f, 4.0f), set = true;
+                both = std::clamp(float(Config::RenderHeight) / 720.0f, 0.5f, 4.0f), set = true; // Pova fork: below 720 lines too (854x480 screens)
             else if (SDL_DisplayMode dm; Config::Window && SDL_GetDesktopDisplayMode(0, &dm) == 0 && dm.h > 0)
                 both = std::clamp(float(dm.h) / 720.0f, 1.0f, 4.0f), set = true;
 #ifdef __ANDROID__

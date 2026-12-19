@@ -288,7 +288,7 @@ public class SetupActivity extends Activity {
         Option[] options = {
             new Option("resolution", "Resolution", true, "auto",
                 "auto", "Automatic, up to 1600x900 (steady 60)",
-                sw + "x" + sh, "Screen size, " + sw + "x" + sh + " (sharpest, can dip below 60)",
+                sw + "x" + sh, "Screen size, " + sw + "x" + sh + (sh < 720 ? " (fastest, below the console's 720 lines)" : " (sharpest, can dip below 60)"),
                 "1280x720", "1280x720 (fastest, like the console)"),
             new Option("fps_limit", "Frame rate", false, "60",
                 "60", "60 fps (console rate)",
