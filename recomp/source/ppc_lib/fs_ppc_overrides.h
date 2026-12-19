@@ -35,3 +35,32 @@ void PPCMissingFunction(uint32_t guestAddress);
 #define PPC_LOAD_U64(x) ({ uint8_t* fsA_ = base + (x); __builtin_bswap64((uintptr_t(fsA_) & 7) == 0 ? \
     __atomic_load_n((uint64_t*)fsA_, __ATOMIC_ACQUIRE) : *(volatile uint64_t*)fsA_); })
 #endif
+
+// Used by local_registers.py. PPC_ALIGNED_*: a stack slot whose address is known to be aligned, so the test is not needed
+// (the order is kept). PPC_PRIVATE_*: the area where a function saves its caller's registers, which no other thread reads.
+#define FS_ALIGNED_LOAD_(bits, x) __builtin_bswap##bits(__atomic_load_n((uint##bits##_t*)(base + (x)), __ATOMIC_ACQUIRE))
+#define FS_ALIGNED_STORE_(bits, x, y) __atomic_store_n((uint##bits##_t*)(base + (x)), __builtin_bswap##bits(uint##bits##_t(y)), __ATOMIC_RELEASE)
+#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(FS_PLAIN_LOADS)
+#define PPC_ALIGNED_LOAD_U16(x) FS_ALIGNED_LOAD_(16, x)
+#define PPC_ALIGNED_LOAD_U32(x) FS_ALIGNED_LOAD_(32, x)
+#define PPC_ALIGNED_LOAD_U64(x) FS_ALIGNED_LOAD_(64, x)
+#else
+#define PPC_ALIGNED_LOAD_U16(x) PPC_LOAD_U16(x)
+#define PPC_ALIGNED_LOAD_U32(x) PPC_LOAD_U32(x)
+#define PPC_ALIGNED_LOAD_U64(x) PPC_LOAD_U64(x)
+#endif
+#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(FS_PLAIN_STORES)
+#define PPC_ALIGNED_STORE_U16(x, y) FS_ALIGNED_STORE_(16, x, y)
+#define PPC_ALIGNED_STORE_U32(x, y) FS_ALIGNED_STORE_(32, x, y)
+#define PPC_ALIGNED_STORE_U64(x, y) FS_ALIGNED_STORE_(64, x, y)
+#else
+#define PPC_ALIGNED_STORE_U16(x, y) PPC_STORE_U16(x, y)
+#define PPC_ALIGNED_STORE_U32(x, y) PPC_STORE_U32(x, y)
+#define PPC_ALIGNED_STORE_U64(x, y) PPC_STORE_U64(x, y)
+#endif
+#define PPC_ALIGNED_LOAD_U8(x) PPC_LOAD_U8(x)
+#define PPC_ALIGNED_STORE_U8(x, y) PPC_STORE_U8(x, y)
+#define PPC_PRIVATE_LOAD_U32(x) __builtin_bswap32(*(uint32_t*)(base + (x)))
+#define PPC_PRIVATE_LOAD_U64(x) __builtin_bswap64(*(uint64_t*)(base + (x)))
+#define PPC_PRIVATE_STORE_U32(x, y) (*(uint32_t*)(base + (x)) = __builtin_bswap32(uint32_t(y)))
+#define PPC_PRIVATE_STORE_U64(x, y) (*(uint64_t*)(base + (x)) = __builtin_bswap64(uint64_t(y)))

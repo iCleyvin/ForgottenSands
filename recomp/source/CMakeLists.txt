@@ -52,7 +52,9 @@ option(FS_BUILD_PPC "Build ForgottenSandsPPC as part of this project instead of 
 if (FS_BUILD_PPC)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/ppc_lib" "${CMAKE_BINARY_DIR}/ppc_lib")
 else()
-    if (ANDROID)
+    if (FS_PPC_LIB)
+        # (given with -DFS_PPC_LIB=<file>: to compare two builds of the game's code)
+    elseif (ANDROID)
         set(FS_PPC_LIB "${FS_ROOT}/builds/android_ppc/libForgottenSandsPPC.a") # Step 37: android\build_ppc.bat
     else()
         set(FS_PPC_LIB "${FS_ROOT}/builds/ppc_lib/ForgottenSandsPPC.lib")

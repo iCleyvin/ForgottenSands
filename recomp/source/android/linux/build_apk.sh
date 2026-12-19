@@ -2,6 +2,7 @@
 # Packs builds/android_apk/ForgottenSands.apk without Gradle. Linux version of build_apk.sh, same steps.
 #   APP_ID=com.example.app   another package name
 #   APP_LABEL="Name"         the name under the icon
+#   LIBMAIN=<file>           another libmain.so (default: builds/android_runtime)
 #   DEBUGGABLE=1             for RenderDoc and simpleperf
 #   KEYSTORE, KEYSTORE_PASS, KEY_ALIAS   signing key (default: the Android debug key of this computer)
 set -euo pipefail
@@ -24,7 +25,7 @@ find classes -name '*.class' > classes.txt
 "$JAVA_HOME/bin/java" -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --lib "$PLATFORM_JAR" --min-api 30 --output dex @classes.txt
 echo "[apk] native libraries"
 L=lib/arm64-v8a
-"$TC/llvm-strip" --strip-unneeded -o $L/libmain.so "$FS_ROOT/builds/android_runtime/libmain.so"
+"$TC/llvm-strip" --strip-unneeded -o $L/libmain.so "${LIBMAIN:-$FS_ROOT/builds/android_runtime/libmain.so}"
 "$TC/llvm-strip" --strip-unneeded -o $L/libdxcompiler.so "$FS_ROOT/builds/android_dxc/lib/libdxcompiler.so"
 cp "$TC/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" $L/
 ADRENO=$FS_ROOT/builds/android_runtime/adrenotools # custom Adreno drivers, only when the runtime was built with them
