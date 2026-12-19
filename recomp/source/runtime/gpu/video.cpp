@@ -7868,7 +7868,7 @@ static void ClearInternal(uint32_t flags, const RenderRect* rect, const float* c
     // (ReclearDepthBeforeDraw: holes ~50x rarer) and not interrupting the pass after it (DirectOnDemand).
     {
         // On by default on Arm GPUs (vendor 0x13B5): a Mali-G57 spends less (the old contents are not read back into the
-        // tiles) and showed no holes. Off elsewhere: on the Odin's Adreno it was no better (holes in 4 of 8 runs, up to 57
+        // tiles); no holes there once the passes declare their dependency (plume). Off elsewhere: on the Odin's Adreno it was no better (holes in 4 of 8 runs, up to 57
         // of 150 frames). FS_PASS_CLEAR=0 / 1 decides it by hand.
         static const bool s_passClear = [] { const char* e = getenv("FS_PASS_CLEAR"); return e ? atoi(e) != 0 : uint32_t(g_device->getDescription().vendor) == 0x13B5; }();
         if (s_passClear && rect == nullptr && (clearColor || clearDepth) && (!clearColor || (flags & 0xF) == 0xF))
