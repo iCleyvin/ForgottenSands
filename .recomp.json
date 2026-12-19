@@ -6,14 +6,29 @@
   "type": "recomp",
   "project": "Forgotten Sands on Mali",
   "status": "in-progress",
-  "targets": ["Android"],
+  "targets": [
+    "Android"
+  ],
   "toolchain": "XenonRecomp",
   "approach": "Static recompilation, Vulkan 1.1 renderer made to run on Mali GPUs",
-  "maintainers": [{ "name": "iCleyvin", "link": "https://github.com/iCleyvin" }],
-  "links": [
-    { "label": "Website", "url": "https://icleyvin.github.io/ForgottenSands/" },
-    { "label": "Original project", "url": "https://github.com/retrogameworld/ForgottenSands" }
+  "maintainers": [
+    {
+      "name": "iCleyvin",
+      "link": "https://github.com/iCleyvin"
+    }
   ],
-  "help": ["Testing on other Mali phones"],
-  "notes": "Fork of retrogameworld's port, tuned for budget phones with a Mali GPU and Vulkan 1.1. On a Helio G99 (Mali-G57) the heaviest scene went from about 15 to 27 fps with every effect on; 25 to 35 fps from a later save, at 854x480. Reports from other Mali phones are welcome. Source only, no build published. Known crash after a long session. Bring your own disc."
+  "links": [
+    {
+      "label": "Website",
+      "url": "https://icleyvin.github.io/ForgottenSands/"
+    },
+    {
+      "label": "Original project",
+      "url": "https://github.com/retrogameworld/ForgottenSands"
+    }
+  ],
+  "help": [
+    "Testing on other Mali phones"
+  ],
+  "notes": "Fork of retrogameworld's port, tuned for budget phones with a Mali GPU. On a Helio G99 the heaviest scene went from about 15 to 27 fps with every effect on, and a later save runs at 25 to 35, at 854x480. Looking for people to try it on other Mali phones and tell us how it runs. Source only, no APK. Bring your own disc. Made with AI help."
 }
