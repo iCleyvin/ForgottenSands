@@ -1,0 +1,59 @@
+diff --git i/libavcodec/wmaprodec.c w/libavcodec/wmaprodec.c
+index dd33c56..1e1deff 100644
+--- i/libavcodec/wmaprodec.c
++++ w/libavcodec/wmaprodec.c
+@@ -87,6 +87,7 @@
+  */
+ 
+ #include <inttypes.h>
++#include <stddef.h>
+ 
+ #include "libavutil/attributes.h"
+ #include "libavutil/audio_fifo.h"
+@@ -2066,6 +2067,30 @@ static av_cold void wmapro_flush(AVCodecContext *avctx)
+     flush(s);
+ }
+ 
++/**
++ * Put one XMA stream back in the state decode_init() leaves it in, keeping only the tables. flush() keeps the trim
++ * values, the bit reservoir, the previous block length and the scale factors, so a flushed decoder does not give the
++ * same samples as a new one; after this it does.
++ */
++static void xma_reset(WMAProDecodeCtx *s)
++{
++    const int8_t nb_channels = s->nb_channels;
++    int i;
++
++    memset(s->frame_data, 0, sizeof(s->frame_data));
++    init_put_bits(&s->pb, s->frame_data, MAX_FRAMESIZE);
++    memset(s->tmp, 0, sizeof(s->tmp));
++    s->trim_start = s->trim_end = 0;
++    memset(&s->pgb, 0, offsetof(WMAProDecodeCtx, channel) - offsetof(WMAProDecodeCtx, pgb));
++    s->nb_channels = nb_channels;
++    for (i = 0; i < nb_channels; i++) {
++        memset(&s->channel[i], 0, sizeof(s->channel[i]));
++        s->channel[i].prev_block_len = s->samples_per_frame;
++    }
++    s->packet_loss = 1;
++    s->skip_frame  = 1;
++}
++
+ static av_cold void xma_flush(AVCodecContext *avctx)
+ {
+     XMADecodeCtx *s = avctx->priv_data;
+@@ -2076,10 +2101,13 @@ static av_cold void xma_flush(AVCodecContext *avctx)
+         av_audio_fifo_reset(s->samples[1][i]);
+     }
+ 
+-    for (i = 0; i < s->num_streams; i++)
+-        flush(&s->xma[i]);
++    for (i = 0; i < s->num_streams; i++) {
++        xma_reset(&s->xma[i]);
++        av_frame_unref(s->frames[i]);
++    }
+ 
+     s->current_stream = 0;
++    s->trim_start = s->trim_end = 0;
+     s->flushed = 0;
+ }
+ 

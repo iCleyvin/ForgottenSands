@@ -161,14 +161,16 @@ namespace
         return (Get(context, index) >> shift) & (bits >= 32 ? 0xFFFFFFFFu : ((1u << bits) - 1));
     }
 
-    // Step 35c: every packet is decoded by a decoder that was never used before (see DecodePacket). Opening one
-    // costs about 0.8 ms, so a background thread keeps a few opened ones ready per format and frees the used ones.
+    // Step 35c: every packet is decoded by a decoder in its initial state (see DecodePacket). Opening one costs about
+    // 0.8 ms (3 ms on a Cortex-A55: 12 % of all the CPU time in a fight), so a background thread opens a few per
+    // format and they are used again: with patches/ffmpeg.diff avcodec_flush_buffers gives exactly the state of a new
+    // one. FS_XMA_FRESH=1: never use one again; FS_XMA_RESETCHECK=1: compare every packet with a new decoder's.
     struct CodecSet { AVCodecContext* codec = nullptr; AVPacket* packet = nullptr; AVFrame* frame = nullptr; };
     std::mutex g_poolMutex;
     std::condition_variable g_poolCv;
     std::map<std::pair<int, int>, std::vector<CodecSet>> g_pool; // (channels, sample rate) -> ready decoders
     std::vector<CodecSet> g_usedCodecs;
-    constexpr size_t POOL_SIZE = 8;
+    constexpr size_t POOL_SIZE = 8, POOL_MAX = 32;
 
     void FreeCodecSet(CodecSet& set)
     {
@@ -246,12 +248,20 @@ namespace
         }
     }
 
-    // Hand the context's decoder (if any) to the background thread to be freed.
+    // Put the context's decoder (if any) back in the pool, as new; one too many is freed by the background thread.
     void FreeCodec(XmaContext& c)
     {
         if (c.codec || c.packet || c.frame)
         {
+            static const bool s_fresh = getenv("FS_XMA_FRESH") != nullptr;
+            const bool reuse = !s_fresh && c.codec && c.packet && c.frame && c.channels != 0;
+            if (reuse)
+                avcodec_flush_buffers(c.codec);
             std::lock_guard lock(g_poolMutex);
+            auto& ready = g_pool[{ c.channels, c.sampleRate }];
+            if (reuse && ready.size() < POOL_MAX)
+                ready.push_back(CodecSet{ c.codec, c.packet, c.frame });
+            else
             g_usedCodecs.push_back(CodecSet{ c.codec, c.packet, c.frame });
             g_poolCv.notify_one();
         }
@@ -311,13 +321,10 @@ namespace
     // Decode the history packets [from, end) with a fresh decoder and flush it: every sample of every complete
     // frame in them, then FFmpeg's 512-sample end-of-stream tail. The first frame only primes the decoder
     // (FFmpeg gives nothing for it), so out[0] is the first sample of the second frame of packet `from`.
-    // (A decoder reset with avcodec_flush_buffers is not the same as a new one: FFmpeg keeps the sound's trim
-    // values and cuts samples off the end - measured with FS_XMA_SELFCHECK. So always a new one.)
-    bool DecodeRun(XmaContext& c, size_t from, std::vector<int16_t>& out)
+    // (Unpatched, avcodec_flush_buffers keeps the sound's trim values and cuts samples off the end - measured with
+    // FS_XMA_SELFCHECK; patches/ffmpeg.diff resets them.)
+    bool FeedDecoder(XmaContext& c, size_t from, std::vector<int16_t>& out)
     {
-        const int channels = c.channels, rate = c.sampleRate;
-        if (!TakeCodec(c, channels, rate))
-            return false;
         auto drain = [&] { while (avcodec_receive_frame(c.codec, c.frame) == 0) AppendFrame(c, out); };
         for (size_t i = from; i < c.hist.size(); i++)
         {
@@ -331,6 +338,12 @@ namespace
         avcodec_send_packet(c.codec, nullptr);
         drain();
         return true;
+    }
+
+    bool DecodeRun(XmaContext& c, size_t from, std::vector<int16_t>& out)
+    {
+        const int channels = c.channels, rate = c.sampleRate;
+        return TakeCodec(c, channels, rate) && FeedDecoder(c, from, out);
     }
 
     // Step 35o (the tester: "there's just one vault that isn't [synced] where he jumps real high and hits them on their
@@ -363,6 +376,26 @@ namespace
             if (k.packets == packets && Fnv1a(input, 2048) == k.firstPacketHash)
                 return &k;
         return nullptr;
+    }
+
+    // FS_XMA_RESETCHECK=1: the same packets through a decoder opened just now must give the same samples, bit for bit.
+    void CheckAgainstNewDecoder(XmaContext& c, size_t from, const std::vector<int16_t>& out)
+    {
+        XmaContext ref;
+        ref.channels = c.channels; ref.sampleRate = c.sampleRate;
+        ref.hist = c.hist;
+        CodecSet set = OpenCodecSet(c.channels, c.sampleRate);
+        if (!set.codec)
+            return;
+        ref.codec = set.codec; ref.packet = set.packet; ref.frame = set.frame;
+        std::vector<int16_t> expected;
+        FeedDecoder(ref, from, expected);
+        FreeCodecSet(set);
+        static std::atomic<uint64_t> s_same{0}, s_different{0};
+        if (expected == out) s_same++; else s_different++;
+        const uint64_t n = s_same + s_different;
+        if (expected != out || (n % 500) == 0)
+            LOGFN("[xma] resetcheck: {} packets identical to a new decoder's, {} different", s_same.load(), s_different.load());
     }
 
     // A new sound starts on this context: nothing of the previous one may be heard any more.
@@ -411,6 +444,8 @@ namespace
         std::vector<int16_t> out;
         if (!DecodeRun(c, from, out))
             return;
+        if (ENV_FLAG("FS_XMA_RESETCHECK"))
+            CheckAgainstNewDecoder(c, from, out);
         const int ch = c.channels;
         const uint64_t total = out.size() / ch;
         const uint64_t coverStart = (c.histBase[from] + 1) * FRAME;

@@ -15,7 +15,7 @@ The repository is used in place, as `repo/`:
   builds/    <- everything that is generated
 ```
 
-Commits of the tools: `recomp/source/patches/versions.txt`. Apply the four patches of that folder as BUILDING.md says.
+Commits of the tools: `recomp/source/patches/versions.txt`. Apply the five patches of that folder as BUILDING.md says.
 Build XenonRecomp and XenosRecomp with the system's clang: `cmake -S tools/XenonRecomp -B tools/XenonRecomp/build -G Ninja
 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++`, then `cmake --build`.
 
