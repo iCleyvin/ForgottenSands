@@ -1101,6 +1101,23 @@ static inline void SwapCopy32(void* dst, const uint32_t* src, size_t words)
     for (; i < words; i++)
         static_cast<uint32_t*>(dst)[i] = ByteSwap(src[i]);
 }
+// The same, keeping an unswapped copy: one pass over the source instead of two.
+static inline void SwapCopyKeep32(void* dst, uint32_t* keep, const uint32_t* src, size_t words)
+{
+    size_t i = 0;
+#if defined(__aarch64__)
+    auto* d = static_cast<uint8_t*>(dst);
+    for (; i + 8 <= words; i += 8)
+    {
+        const uint32x4x2_t v = vld1q_u32_x2(src + i);
+        vst1q_u32_x2(keep + i, v);
+        uint8x16x2_t w = { { vrev32q_u8(vreinterpretq_u8_u32(v.val[0])), vrev32q_u8(vreinterpretq_u8_u32(v.val[1])) } };
+        vst1q_u8_x2(d + i * 4, w);
+    }
+#endif
+    memcpy(keep + i, src + i, (words - i) * 4);
+    SwapCopy32(static_cast<uint32_t*>(dst) + i, src + i, words - i);
+}
 static const uint32_t* g_vsConstSrc = g_vertexShaderConstants;
 static const uint32_t* g_psConstSrc = g_pixelShaderConstants;
 static uint32_t g_lastConstAddresses[3]; // constant block offsets of the draw PrepareDraw set up last (Step 45: 32-bit)
@@ -5277,7 +5294,12 @@ static RenderTextureAddressMode ConvertAddress(uint32_t v)
 static RenderFilter ConvertFilter(uint32_t v) { return v == 1 ? RenderFilter::LINEAR : RenderFilter::NEAREST; }
 
 // FS_LIVE=<file>: values to try while the game runs, read again once per second: "aniso <n>" (limit, 1 = off),
-// "bias <x>" (mip level bias), "shadowlinear <0|1>".
+// "bias <x>" (mip level bias), "shadowlinear <0|1>", "profile" (write the PGO profile each time it is read).
+#ifdef __ANDROID__
+extern "C" __attribute__((weak)) int __llvm_profile_write_file(void);
+#else
+static int (*const __llvm_profile_write_file)() = nullptr;
+#endif
 struct LiveValues { uint32_t maxAniso = 16; float lodBias = 0.0f; int shadowLinear = -1; uint32_t version = 0; };
 static LiveValues g_live;
 static void ReadLiveValues()
@@ -5295,6 +5317,8 @@ static void ReadLiveValues()
         if (name == "aniso") in >> v.maxAniso;
         else if (name == "bias") in >> v.lodBias;
         else if (name == "shadowlinear") in >> v.shadowLinear;
+        else if (name == "profile" && __llvm_profile_write_file) // (builds made with -fprofile-generate)
+            LOGFN("[profile] written: {}", __llvm_profile_write_file());
     }
     v.maxAniso = std::clamp(v.maxAniso, 1u, 16u);
     v.version = g_live.version + (v.maxAniso != g_live.maxAniso || v.lodBias != g_live.lodBias || v.shadowLinear != g_live.shadowLinear);
@@ -6654,7 +6678,9 @@ static bool PrepareDraw(uint32_t primitiveType, const uint8_t* upStrideOverride 
     const bool sameEpoch = s_constEpoch == g_uploadEpoch && s_constGen == consts.generation;
     // Debug (the tester's stair-wall flicker): the world shader 71C0B0FB reads its UV transform from c51/c52; report a
     // draw whose c51 row is zero while c52 is not (the texture smears along the wall).
-    if (state.vertexShader && uint32_t(state.vertexShader->hash >> 32) == 0x71C0B0FB)
+    // FS_LOG_UV=1 (it hashes every mesh of the world into a table, which is far from free).
+    static const bool s_logUv = getenv("FS_LOG_UV") != nullptr;
+    if (s_logUv && state.vertexShader && uint32_t(state.vertexShader->hash >> 32) == 0x71C0B0FB)
     {
         auto c = reinterpret_cast<const be<float>*>(g_vsConstSrc);
         const float u0 = c[51 * 4], u1 = c[51 * 4 + 1], v0 = c[52 * 4], v1 = c[52 * 4 + 1];
@@ -6700,16 +6726,14 @@ static bool PrepareDraw(uint32_t primitiveType, const uint8_t* upStrideOverride 
     {
         uint8_t* vsMem;
         s_vsAddr = consts.allocate(sizeof(g_vertexShaderConstants), 0x100, vsMem);
-        SwapCopy32(vsMem, g_vsConstSrc, vsBytes / 4);
-        memcpy(s_lastVs, g_vsConstSrc, vsBytes);
+        SwapCopyKeep32(vsMem, s_lastVs, g_vsConstSrc, vsBytes / 4);
         s_lastVsBytes = vsBytes;
     }
     if (!sameEpoch || psBytes > s_lastPsBytes || memcmp(s_lastPs, g_psConstSrc, psBytes) != 0)
     {
         uint8_t* psMem;
         s_psAddr = consts.allocate(sizeof(g_pixelShaderConstants), 0x100, psMem);
-        SwapCopy32(psMem, g_psConstSrc, psBytes / 4);
-        memcpy(s_lastPs, g_psConstSrc, psBytes);
+        SwapCopyKeep32(psMem, s_lastPs, g_psConstSrc, psBytes / 4);
         s_lastPsBytes = psBytes;
     }
     s_constEpoch = g_uploadEpoch;
@@ -8025,7 +8049,11 @@ PPC_FUNC(sub_821AC628)
 // order (e.g. all shadow cascades before the first cascade's resolve). FS_NO_DEFER=1 turns this off.
 // =============================================================================================
 static constexpr uint32_t DEFER_SNAPSHOT_SIZE = 0x4000;   // device fields used by PrepareDraw
-static constexpr uint32_t DEFER_POOL_SIZE = 256 * 1024 * 1024; // 0xE1000000-0xF1000000 (level: ~16 MB per frame)
+// Two rings in 0xE1000000-0xF1000000. Device snapshots live for a frame or two (~15 MB per frame). Copies of vertex and
+// index buffers are reused for as long as the buffer does not change; sharing one ring with the snapshots, every static
+// mesh was copied and hashed again every 8 frames.
+static constexpr uint32_t DEFER_POOL_SIZE = 112 * 1024 * 1024;
+static constexpr uint32_t CAPTURE_POOL_SIZE = 144 * 1024 * 1024;
 struct DeferredCapture { uint32_t header, data; uint64_t hash; uint32_t size; uint32_t kind; }; // kind: 0 vertex, 1 index 16 bit, 2 index 32 bit
 // Fixed-capacity vector (Step 35: a deferred draw allocated two std::vectors - ~3% of the render thread in new/free).
 template<typename T, size_t N> struct InlineVec
@@ -8045,6 +8073,8 @@ static std::deque<PendingCommandBuffer*> g_endedCbs;                          //
 static constexpr uint32_t DEFER_POOL_BASE = 0xE1000000; // unused guest range (not the game's heaps; 0xE0000000 view is not aliased here)
 static std::atomic<uint32_t> g_deferPoolOffset{0};
 static std::atomic<uint64_t> g_deferPoolTotal{0};
+static std::atomic<uint32_t> g_capturePoolOffset{0};
+static std::atomic<uint64_t> g_capturePoolTotal{0};
 static uint64_t g_poolOverwrites = 0; // bytes ever allocated (diag: has the ring overwritten a pending draw?)
 // Step 35 (60 fps): the job threads record into g_recordingCbs / g_endedCbs / the defer pool under this lock
 // only, not g_mutex, so recording no longer waits for the render thread (and the other way round).
@@ -8070,19 +8100,49 @@ static bool SampledEqual(const uint8_t* a, const uint8_t* b, uint32_t n)
 struct CaptureShard { std::mutex m; std::unordered_map<uint32_t, CaptureCacheEntry> map; };
 static CaptureShard g_captureShards[64];
 
-static uint32_t DeferAlloc(uint32_t size)
+static uint32_t RingAlloc(std::atomic<uint32_t>& offset, std::atomic<uint64_t>& total, uint32_t base, uint32_t poolSize, uint32_t size)
 {
     size = AlignUp(size, 16);
-    uint32_t o = g_deferPoolOffset.load(std::memory_order_relaxed);
+    uint32_t o = offset.load(std::memory_order_relaxed);
     for (;;)
     {
         uint32_t start = o, next = o + size;
-        if (next > DEFER_POOL_SIZE) { start = 0; next = size; } // ring: the oldest frame's data is long replayed
-        if (g_deferPoolOffset.compare_exchange_weak(o, next, std::memory_order_relaxed))
+        if (next > poolSize) { start = 0; next = size; } // ring: the oldest frame's data is long replayed
+        if (offset.compare_exchange_weak(o, next, std::memory_order_relaxed))
         {
-            g_deferPoolTotal.fetch_add(next - start + (start == 0 && o != 0 ? DEFER_POOL_SIZE - o : 0), std::memory_order_relaxed);
-            return DEFER_POOL_BASE + start;
+            total.fetch_add(next - start + (start == 0 && o != 0 ? poolSize - o : 0), std::memory_order_relaxed);
+            return base + start;
         }
+    }
+}
+static uint32_t DeferAlloc(uint32_t size) { return RingAlloc(g_deferPoolOffset, g_deferPoolTotal, DEFER_POOL_BASE, DEFER_POOL_SIZE, size); }
+static uint32_t CaptureAlloc(uint32_t size) { return RingAlloc(g_capturePoolOffset, g_capturePoolTotal, DEFER_POOL_BASE + DEFER_POOL_SIZE, CAPTURE_POOL_SIZE, size); }
+
+// Smallest and largest index of a big-endian 16-bit index list; 0xFFFF restarts the strip and does not count.
+static void IndexRange16(const uint16_t* indices, uint32_t count, uint32_t& lo, uint32_t& hi)
+{
+    uint32_t k = 0;
+#if defined(__aarch64__)
+    if (count >= 8)
+    {
+        uint16x8_t low = vdupq_n_u16(0xFFFF), high = vdupq_n_u16(0), any = vdupq_n_u16(0);
+        for (; k + 8 <= count; k += 8)
+        {
+            const uint16x8_t v = vreinterpretq_u16_u8(vrev16q_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(indices + k))));
+            const uint16x8_t restart = vceqq_u16(v, vdupq_n_u16(0xFFFF));
+            low = vminq_u16(low, v);
+            high = vmaxq_u16(high, vbicq_u16(v, restart));
+            any = vorrq_u16(any, vmvnq_u16(restart));
+        }
+        if (vmaxvq_u16(any) != 0) { lo = std::min<uint32_t>(lo, vminvq_u16(low)); hi = std::max<uint32_t>(hi, vmaxvq_u16(high)); }
+    }
+#endif
+    for (; k < count; k++)
+    {
+        const uint32_t v = ByteSwap(indices[k]);
+        if (v == 0xFFFF) continue;
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
     }
 }
 
@@ -8137,8 +8197,8 @@ static bool DeferDraw(uint32_t dev, uint32_t kind, uint32_t a, uint32_t b, uint3
             auto& e = shard.map[header];
             // A copy older than half the defer pool ring may be overwritten soon: it is renewed (below) but still
             // counts as matching, so a static buffer keeps its "stable" run. Older than 3/4: not trusted at all.
-            const uint64_t age = g_deferPoolTotal.load(std::memory_order_relaxed) - e.poolMark;
-            bool same = e.copy != 0 && e.data == data && e.size == size && age < DEFER_POOL_SIZE / 4 * 3;
+            const uint64_t age = g_capturePoolTotal.load(std::memory_order_relaxed) - e.poolMark;
+            bool same = e.copy != 0 && e.data == data && e.size == size && age < CAPTURE_POOL_SIZE / 4 * 3;
             if (same)
             {
                 // Buffers that matched 16 times in a row (static meshes) are compared on 8 sampled blocks, fully
@@ -8179,23 +8239,30 @@ static bool DeferDraw(uint32_t dev, uint32_t kind, uint32_t a, uint32_t b, uint3
             // Stable (16 matches in a row): take a fresh copy under a write watch once, then reuse it.
             const bool wantArm = WriteWatch::Enabled() && size >= 2048;
             const bool rearm = same && wantArm && ((e.armSerial == 0 && e.sameRun + 1 >= 16) || e.dirtyHits > 8);
-            if (same && age < DEFER_POOL_SIZE / 2 && !rearm)
+            if (same && age < CAPTURE_POOL_SIZE / 2 && !rearm)
                 e.sameRun++;
             else
             {
                 e.sameRun = same ? e.sameRun + 1 : 0;
                 e.dirtyHits = 0;
                 e.armSerial = (wantArm && e.sameRun >= 16) ? WriteWatch::Arm(data, size) : 0; // before the copy
-                e.poolMark = g_deferPoolTotal.load(std::memory_order_relaxed);
-                e.copy = DeferAlloc(size);
+                e.poolMark = g_capturePoolTotal.load(std::memory_order_relaxed);
+                const bool sameSize = e.copy != 0 && e.size == size;
+                e.copy = CaptureAlloc(size);
                 e.data = data;
                 e.size = size;
                 memcpy(G2H(e.copy), G2H(data), size);
                 // Content hash (not a copy id: the same buffer is also drawn live, and with ids every switch between
                 // the copy and the live data re-uploaded it - 28 GB in a minute, Step 35).
+                const uint64_t oldHash = e.hash;
                 e.hash = XXH3_64bits(G2H(e.copy), size);
-                e.rangeNext = 0;
-                std::fill(std::begin(e.rangeKey), std::end(e.rangeKey), 0u);
+                // The index ranges found so far hold for equal contents: a copy that was only renewed keeps them
+                // (Helio G99: 31 million indices per second were scanned again).
+                if (!sameSize || e.hash != oldHash)
+                {
+                    e.rangeNext = 0;
+                    std::fill(std::begin(e.rangeKey), std::end(e.rangeKey), 0u);
+                }
             }
             lastEntry = &e;
             lastCopy = e.copy;
@@ -8233,7 +8300,7 @@ static bool DeferDraw(uint32_t dev, uint32_t kind, uint32_t a, uint32_t b, uint3
                     {
                         // Scan the copy the replay will read (it is immutable), not the live indices.
                         const uint32_t src = lastCopy ? lastCopy : ibData;
-                        if (isz == 2) { auto ix = G2H<be<uint16_t>>(src) + b; for (uint32_t k = 0; k < c; k++) { const uint32_t v = ix[k]; if (v == 0xFFFF) continue; lo = std::min(lo, v); hi = std::max(hi, v); } }
+                        if (isz == 2) IndexRange16(reinterpret_cast<const uint16_t*>(G2H<uint8_t>(src)) + b, c, lo, hi);
                         else { auto ix = G2H<be<uint32_t>>(src) + b; for (uint32_t k = 0; k < c; k++) { const uint32_t v = ix[k]; if (v == 0xFFFFFFFF) continue; lo = std::min(lo, v); hi = std::max(hi, v); } }
                         if (lastEntry)
                         {
@@ -10086,6 +10153,10 @@ PPC_FUNC(sub_821C1868)
 {
     std::lock_guard lock(g_mutex); FlushPendingVertices();
     DeviceScope deviceScope(ctx.r3.u32); // resolves recorded on the other devices use their targets
+    // A cascade that did not arrive in time: its source has no casters, and copying it removed every shadow of that
+    // distance for one frame. The slot keeps the shadows of the frame before instead. After 3 frames without it the
+    // cascade is not expected any more and the empty slot is copied. FS_COPY_EMPTY_CASCADE=1: as before.
+    bool keepAtlasSlot = false;
     if (ctx.r3.u32 == g_guestDeviceAddress)
     {
         const uint32_t src = DevU32(g_guestDevice, (ctx.r4.u32 & 4) ? DEV_DS : DEV_RT);
@@ -10152,7 +10223,8 @@ PPC_FUNC(sub_821C1868)
                     rl.unlock();
                     g_mutex.lock();
                 }
-                if (expected && !arrived) s_stillMissing++;
+                static const bool s_copyEmpty = getenv("FS_COPY_EMPTY_CASCADE") != nullptr;
+                if (expected && !arrived) { s_stillMissing++; keepAtlasSlot = !s_copyEmpty; }
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 if (ms > 0.3) { s_waited++; s_ms += ms; }
                 if (arrived && ms > 0.3) waitForRecording(src); // it has started: let it finish
@@ -10302,7 +10374,8 @@ PPC_FUNC(sub_821C1868)
             WriteScreenshot(source->descriptorIndex, source->texture, source->hostWidth, source->hostHeight);
             g_currentFramebuffer = nullptr;
         }
-        ResolveSurfaceToTexture(source, texture, pRect, dstX, dstY);
+        if (!keepAtlasSlot)
+            ResolveSurfaceToTexture(source, texture, pRect, dstX, dstY);
     }
     else if (ctx.r6.u32)
         LOG_FIRST(5, "[gpu] Resolve into unknown texture 0x{:08X}", ctx.r6.u32);

@@ -142,7 +142,7 @@ index eeb193b..3c07c52 100644
          bool bufferDeviceAddress = false;
  
 diff --git i/plume_vulkan.cpp w/plume_vulkan.cpp
-index 9103ca8..3fe4381 100644
+index 9103ca8..80dc123 100644
 --- i/plume_vulkan.cpp
 +++ w/plume_vulkan.cpp
 @@ -9,6 +9,10 @@
@@ -506,7 +506,67 @@ index 9103ca8..3fe4381 100644
      }
  
      void VulkanCommandList::end() {
-@@ -2893,12 +3090,14 @@ namespace plume {
+@@ -2789,6 +2986,30 @@ namespace plume {
+         activeRaytracingPipelineLayout = nullptr;
+     }
+ 
++    // FSRecomp: the stages and accesses a texture layout really needs. Upstream waits for every graphics stage, the
++    // vertex shaders included: on a tile renderer the geometry of the next pass cannot start until the pixels of the
++    // previous one are finished. None of the game's vertex shaders samples a texture (0 of 559). Layouts whose users
++    // are not known (swap chain, general) keep the wide mask: returns false. FS_WIDE_BARRIERS=1: as upstream.
++    static bool layoutScope(RenderTextureLayout layout, VkPipelineStageFlags &stages, VkAccessFlags &access) {
++        static const bool wide = getenv("FS_WIDE_BARRIERS") != nullptr;
++        if (wide) return false;
++        switch (layout) {
++        case RenderTextureLayout::SHADER_READ:
++            stages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT; access = VK_ACCESS_SHADER_READ_BIT; return true;
++        case RenderTextureLayout::COLOR_WRITE:
++            stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; access = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; return true;
++        case RenderTextureLayout::DEPTH_WRITE:
++            stages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
++            access = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT; return true;
++        case RenderTextureLayout::COPY_SOURCE:
++            stages = VK_PIPELINE_STAGE_TRANSFER_BIT; access = VK_ACCESS_TRANSFER_READ_BIT; return true;
++        case RenderTextureLayout::COPY_DEST:
++            stages = VK_PIPELINE_STAGE_TRANSFER_BIT; access = VK_ACCESS_TRANSFER_WRITE_BIT; return true;
++        default:
++            return false;
++        }
++    }
++
+     void VulkanCommandList::barriers(RenderBarrierStages stages, const RenderBufferBarrier *bufferBarriers, uint32_t bufferBarriersCount, const RenderTextureBarrier *textureBarriers, uint32_t textureBarriersCount) {
+         assert((bufferBarriersCount == 0) || (bufferBarriers != nullptr));
+         assert((textureBarriersCount == 0) || (textureBarriers != nullptr));
+@@ -2802,7 +3023,7 @@ namespace plume {
+         const bool geometryEnabled = queue->device->capabilities.geometryShader;
+         const bool rtEnabled = queue->device->capabilities.raytracing;
+         VkPipelineStageFlags srcStageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+-        VkPipelineStageFlags dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | toStageFlags(stages, geometryEnabled, rtEnabled);
++        VkPipelineStageFlags dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | (bufferBarriersCount > 0 ? toStageFlags(stages, geometryEnabled, rtEnabled) : 0);
+         thread_local std::vector<VkBufferMemoryBarrier> bufferMemoryBarriers;
+         thread_local std::vector<VkImageMemoryBarrier> imageMemoryBarriers;
+         bufferMemoryBarriers.clear();
+@@ -2840,8 +3061,18 @@ namespace plume {
+             imageMemoryBarrier.subresourceRange.levelCount = interfaceTexture->desc.mipLevels;
+             imageMemoryBarrier.subresourceRange.layerCount = interfaceTexture->desc.arraySize;
+             imageMemoryBarrier.subresourceRange.aspectMask = toAspectFlags(interfaceTexture->desc.format, interfaceTexture->desc.flags);
++            VkPipelineStageFlags srcStages, dstStages;
++            if (layoutScope(interfaceTexture->textureLayout, srcStages, imageMemoryBarrier.srcAccessMask)) {
++                srcStageMask |= srcStages;
++            } else {
++                srcStageMask |= toStageFlags(interfaceTexture->barrierStages, geometryEnabled, rtEnabled);
++            }
++            if (layoutScope(textureBarrier.layout, dstStages, imageMemoryBarrier.dstAccessMask)) {
++                dstStageMask |= dstStages;
++            } else {
++                dstStageMask |= toStageFlags(stages, geometryEnabled, rtEnabled);
++            }
+             imageMemoryBarriers.emplace_back(imageMemoryBarrier);
+-            srcStageMask |= toStageFlags(interfaceTexture->barrierStages, geometryEnabled, rtEnabled);
+             interfaceTexture->textureLayout = textureBarrier.layout;
+             interfaceTexture->barrierStages = stages;
+         }
+@@ -2893,12 +3124,14 @@ namespace plume {
      void VulkanCommandList::drawInstanced(uint32_t vertexCountPerInstance, uint32_t instanceCount, uint32_t startVertexLocation, uint32_t startInstanceLocation) {
          checkActiveRenderPass();
  
@@ -521,7 +581,7 @@ index 9103ca8..3fe4381 100644
          vkCmdDrawIndexed(vk, indexCountPerInstance, instanceCount, startIndexLocation, baseVertexLocation, startInstanceLocation);
      }
  
-@@ -2964,6 +3163,11 @@ namespace plume {
+@@ -2964,6 +3197,11 @@ namespace plume {
          setDescriptorSet(VK_PIPELINE_BIND_POINT_GRAPHICS, activeGraphicsPipelineLayout, descriptorSet, setIndex);
      }
  
@@ -533,7 +593,7 @@ index 9103ca8..3fe4381 100644
      void VulkanCommandList::setGraphicsRootDescriptor(RenderBufferReference bufferReference, uint32_t rootDescriptorIndex) {
          assert(false && "Root descriptors are not supported in Vulkan.");
      }
-@@ -3008,7 +3212,10 @@ namespace plume {
+@@ -3008,7 +3246,10 @@ namespace plume {
              for (uint32_t i = 0; i < viewCount; i++) {
                  const VulkanBuffer *interfaceBuffer = static_cast<const VulkanBuffer *>(views[i].buffer.ref);
                  if ((interfaceBuffer == nullptr) && !queue->device->nullDescriptorSupported) {
@@ -545,7 +605,7 @@ index 9103ca8..3fe4381 100644
                  }
  
                  bufferVector.emplace_back((interfaceBuffer != nullptr) ? interfaceBuffer->vk : VK_NULL_HANDLE);
-@@ -3071,6 +3278,57 @@ namespace plume {
+@@ -3071,6 +3312,57 @@ namespace plume {
          }
      }
  
@@ -603,7 +663,7 @@ index 9103ca8..3fe4381 100644
      void VulkanCommandList::setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) {
          vkCmdSetDepthBias(vk, depthBias, depthBiasClamp, slopeScaledDepthBias);
      }
-@@ -3192,6 +3450,28 @@ namespace plume {
+@@ -3192,6 +3484,28 @@ namespace plume {
              imageCopy.imageExtent.depth = srcLocation.placedFootprint.depth;
              vkCmdCopyBufferToImage(vk, srcBuffer->vk, dstTexture->vk, toImageLayout(dstTexture->textureLayout), 1, &imageCopy);
          }
@@ -632,7 +692,7 @@ index 9103ca8..3fe4381 100644
          else {
              VkImageCopy imageCopy = {};
              imageCopy.srcSubresource.aspectMask = toAspectFlags(srcTexture->desc.format, srcTexture->desc.flags);
-@@ -3202,6 +3482,11 @@ namespace plume {
+@@ -3202,6 +3516,11 @@ namespace plume {
              imageCopy.dstSubresource.baseArrayLayer = dstLocation.subresource.arrayIndex;
              imageCopy.dstSubresource.layerCount = 1;
              imageCopy.dstSubresource.mipLevel = dstLocation.subresource.mipLevel;
@@ -644,7 +704,7 @@ index 9103ca8..3fe4381 100644
              imageCopy.dstOffset.x = dstX;
              imageCopy.dstOffset.y = dstY;
              imageCopy.dstOffset.z = dstZ;
-@@ -3225,6 +3510,13 @@ namespace plume {
+@@ -3225,6 +3544,13 @@ namespace plume {
  
              vkCmdCopyImage(vk, srcTexture->vk, toImageLayout(srcTexture->textureLayout), dstTexture->vk, toImageLayout(dstTexture->textureLayout), 1, &imageCopy);
          }
@@ -658,7 +718,7 @@ index 9103ca8..3fe4381 100644
      }
  
      void VulkanCommandList::copyBuffer(const RenderBuffer *dstBuffer, const RenderBuffer *srcBuffer) {
-@@ -3429,6 +3721,17 @@ namespace plume {
+@@ -3429,6 +3755,17 @@ namespace plume {
          vkCmdWriteTimestamp(vk, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, interfaceQueryPool->vk, queryIndex);
      }
  
@@ -676,7 +736,7 @@ index 9103ca8..3fe4381 100644
      void VulkanCommandList::checkActiveRenderPass() {
          assert(targetFramebuffer != nullptr);
          
-@@ -3441,6 +3744,7 @@ namespace plume {
+@@ -3441,6 +3778,7 @@ namespace plume {
              beginInfo.renderArea.extent.height = targetFramebuffer->height;
              vkCmdBeginRenderPass(vk, &beginInfo, VkSubpassContents::VK_SUBPASS_CONTENTS_INLINE);
              activeRenderPass = targetFramebuffer->renderPass;
@@ -684,7 +744,7 @@ index 9103ca8..3fe4381 100644
          }
      }
  
-@@ -3448,6 +3752,7 @@ namespace plume {
+@@ -3448,6 +3786,7 @@ namespace plume {
          if (activeRenderPass != VK_NULL_HANDLE) {
              vkCmdEndRenderPass(vk);
              activeRenderPass = VK_NULL_HANDLE;
@@ -692,7 +752,7 @@ index 9103ca8..3fe4381 100644
          }
      }
  
-@@ -3590,6 +3895,10 @@ namespace plume {
+@@ -3590,6 +3929,10 @@ namespace plume {
  
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
@@ -703,7 +763,7 @@ index 9103ca8..3fe4381 100644
              return;
          }
      }
-@@ -3598,7 +3907,16 @@ namespace plume {
+@@ -3598,7 +3941,16 @@ namespace plume {
          assert(fence != nullptr);
  
          VulkanCommandFence *interfaceFence = static_cast<VulkanCommandFence *>(fence);
@@ -720,7 +780,7 @@ index 9103ca8..3fe4381 100644
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkWaitForFences failed with error code 0x%X.\n", res);
              return;
-@@ -3783,8 +4101,10 @@ namespace plume {
+@@ -3783,8 +4135,10 @@ namespace plume {
          if (!missingRequiredExtensions.empty()) {
              for (const std::string &extension : missingRequiredExtensions) {
                  fprintf(stderr, "Missing required extension: %s.\n", extension.c_str());
@@ -731,7 +791,7 @@ index 9103ca8..3fe4381 100644
              fprintf(stderr, "Unable to create device. Required extensions are missing.\n");
              return;
          }
-@@ -3869,6 +4189,45 @@ namespace plume {
+@@ -3869,6 +4223,45 @@ namespace plume {
          }
  
          const bool descriptorIndexing = indexingFeatures.descriptorBindingPartiallyBound && indexingFeatures.descriptorBindingVariableDescriptorCount && indexingFeatures.runtimeDescriptorArray;
@@ -777,7 +837,7 @@ index 9103ca8..3fe4381 100644
          if (descriptorIndexing) {
              indexingFeatures.pNext = createDeviceChain;
              createDeviceChain = &indexingFeatures;
-@@ -3977,6 +4336,15 @@ namespace plume {
+@@ -3977,6 +4370,15 @@ namespace plume {
              enabledExtensions.push_back(extension.c_str());
          }
  
@@ -793,7 +853,7 @@ index 9103ca8..3fe4381 100644
          VkDeviceCreateInfo createInfo = {};
          createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
          createInfo.pNext = createDeviceChain;
-@@ -3985,13 +4353,22 @@ namespace plume {
+@@ -3985,13 +4387,22 @@ namespace plume {
          createInfo.ppEnabledExtensionNames = enabledExtensions.data();
          createInfo.enabledExtensionCount = uint32_t(enabledExtensions.size());
          createInfo.pEnabledFeatures = &deviceFeatures.features;
@@ -816,7 +876,7 @@ index 9103ca8..3fe4381 100644
          for (uint32_t i = 0; i < queueFamilyCount; i++) {
              for (uint32_t j = 0; j < queueFamilies[i].queues.size(); j++) {
                  vkGetDeviceQueue(vk, i, j, &queueFamilies[i].queues[j].vk);
-@@ -4064,6 +4441,7 @@ namespace plume {
+@@ -4064,6 +4475,7 @@ namespace plume {
          capabilities.resolveModes = false;
          capabilities.descriptorIndexing = descriptorIndexing;
          capabilities.scalarBlockLayout = scalarBlockLayout;
@@ -824,7 +884,7 @@ index 9103ca8..3fe4381 100644
          capabilities.bufferDeviceAddress = bufferDeviceAddress;
          capabilities.presentWait = presentWait;
          capabilities.displayTiming = supportedOptionalExtensions.find(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) != supportedOptionalExtensions.end();
-@@ -4088,7 +4466,12 @@ namespace plume {
+@@ -4088,7 +4500,12 @@ namespace plume {
          nullDescriptorSupported = nullDescriptor;
  
          if (!nullDescriptorSupported) {
@@ -838,7 +898,7 @@ index 9103ca8..3fe4381 100644
          }
      }
  
-@@ -4096,6 +4479,48 @@ namespace plume {
+@@ -4096,6 +4513,48 @@ namespace plume {
          release();
      }
  
@@ -887,7 +947,7 @@ index 9103ca8..3fe4381 100644
      std::unique_ptr<RenderDescriptorSet> VulkanDevice::createDescriptorSet(const RenderDescriptorSetDesc &desc) {
          return std::make_unique<VulkanDescriptorSet>(this, desc);
      }
-@@ -4113,7 +4538,13 @@ namespace plume {
+@@ -4113,7 +4572,13 @@ namespace plume {
      }
  
      std::unique_ptr<RenderPipeline> VulkanDevice::createGraphicsPipeline(const RenderGraphicsPipelineDesc &desc) {
@@ -902,7 +962,7 @@ index 9103ca8..3fe4381 100644
      }
  
      std::unique_ptr<RenderPipeline> VulkanDevice::createRaytracingPipeline(const RenderRaytracingPipelineDesc &desc, const RenderPipeline *previousPipeline) {
-@@ -4156,6 +4587,10 @@ namespace plume {
+@@ -4156,6 +4621,10 @@ namespace plume {
          return std::make_unique<VulkanFramebuffer>(this, desc);
      }
  
@@ -913,7 +973,7 @@ index 9103ca8..3fe4381 100644
      std::unique_ptr<RenderQueryPool> VulkanDevice::createQueryPool(uint32_t queryCount) {
          return std::make_unique<VulkanQueryPool>(this, queryCount);
      }
-@@ -4366,6 +4801,11 @@ namespace plume {
+@@ -4366,6 +4835,11 @@ namespace plume {
      }
  
      void VulkanDevice::release() {
@@ -925,7 +985,7 @@ index 9103ca8..3fe4381 100644
          if (allocator != VK_NULL_HANDLE) {
              vmaDestroyAllocator(allocator);
              allocator = VK_NULL_HANDLE;
-@@ -4398,7 +4838,23 @@ namespace plume {
+@@ -4398,7 +4872,23 @@ namespace plume {
  #else
      VulkanInterface::VulkanInterface() {
  #endif
