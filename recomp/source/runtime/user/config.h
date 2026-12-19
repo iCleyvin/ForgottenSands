@@ -28,7 +28,7 @@ namespace Config
     inline bool KeyboardMouse = false;     // Step 13: keyboard_mouse: PC keyboard / mouse play (off: controller only, the tester's choice)
     inline bool VSync = true;              // FIFO present mode (false = immediate if supported)
 #ifdef __ANDROID__
-    inline int32_t FpsLimit = 60;          // Step 37: Android default
+    inline int32_t FpsLimit = 0;           // this fork: never capped on Android
 #else
     inline int32_t FpsLimit = 120;         // CPU frame cap at Present (0 = uncapped)
 #endif

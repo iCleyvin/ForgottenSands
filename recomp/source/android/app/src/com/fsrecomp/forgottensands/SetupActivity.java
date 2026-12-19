@@ -301,7 +301,7 @@ public class SetupActivity extends Activity {
                 "auto", "Automatic, up to 1600x900 (steady 60)",
                 sw + "x" + sh, "Screen size, " + sw + "x" + sh + (sh < 720 ? " (fastest, below the console's 720 lines)" : " (sharpest, can dip below 60)"),
                 "1280x720", "1280x720 (fastest, like the console)"),
-            new Option("fps_limit", "Frame rate", false, "60",
+            new Option("fps_limit", "Frame rate", false, "0",
                 "60", "60 fps (console rate)",
                 "30", "30 fps (saves battery)",
                 "120", "120 fps (if the device keeps up)",

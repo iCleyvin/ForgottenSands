@@ -28,7 +28,7 @@ static const char* DefaultConfigText =
     "# vsync: true = FIFO present mode (no tearing). fps_limit: frame cap (120 default, 60 = console rate, 0 = uncapped; game speed is the same at any rate)\n"
     "vsync = true\n"
 #ifdef __ANDROID__
-    "fps_limit = 60\n" // Step 37: handhelds - 60 holds in the level on the Odin 3, 120 does not
+    "fps_limit = 0\n" // this fork: never capped
 #else
     "fps_limit = 120\n"
 #endif
