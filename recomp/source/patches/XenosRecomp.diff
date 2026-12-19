@@ -1,45 +1,49 @@
-diff --git a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
-index 1c74034..4075896 100644
---- a/XenosRecomp/shader_common.h
-+++ b/XenosRecomp/shader_common.h
+diff --git i/XenosRecomp/shader_common.h w/XenosRecomp/shader_common.h
+index 1c74034..0a92eb6 100644
+--- i/XenosRecomp/shader_common.h
++++ w/XenosRecomp/shader_common.h
 @@ -17,19 +17,33 @@
  
  #ifdef __spirv__
  
-+// Forgotten Sands Step 45 (GitHub ForgottenSands#5, Adreno 720): the constant blocks used to be read through 64-bit
-+// buffer addresses (vk::RawBufferLoad), which needs shaderInt64 - missing in Qualcomm's drivers for Adreno 6xx / 720 /
-+// 730. Now the three blocks of a draw sit in one storage buffer the runtime binds as descriptor set 2, and the push
-+// constants hold their 32-bit byte offsets in it, so the expressions the translator writes
-+// ("g_PushConstants.SharedConstants + 256") work unchanged. One plain buffer, no array (an indexed array of storage
-+// buffers made the Odin's Qualcomm driver refuse most pipelines).
- struct PushConstants
- {
+-struct PushConstants
+-{
 -    uint64_t VertexShaderConstants;
 -    uint64_t PixelShaderConstants;
 -    uint64_t SharedConstants;
-+    uint VertexShaderConstants;
-+    uint PixelShaderConstants;
-+    uint SharedConstants;
- };
+-};
++// Forgotten Sands: the three constant blocks of a draw are uniform blocks with dynamic offsets (descriptor set 2).
++// First they were read through 64-bit buffer addresses (vk::RawBufferLoad), which needs shaderInt64 - missing in
++// Qualcomm's drivers for Adreno 6xx / 720 / 730 (Step 45, GitHub ForgottenSands#5); then from one storage buffer at
++// 32-bit offsets. But a load from a storage buffer is a real memory access in every vertex and every pixel, while a GPU
++// keeps the uniforms of a draw in registers (Mali: preloaded up to 512 bytes).
++// The translator writes "Fs<Stage>Const(<Stage>ShaderConstants + <byte offset>)"; the runtime reads that text back.
++struct FsVertexBlock { float4 v[256]; };
++struct FsPixelBlock { float4 v[224]; };
++struct FsSharedBlock { uint4 v[18]; };
  
- [[vk::push_constant]] ConstantBuffer<PushConstants> g_PushConstants;
+-[[vk::push_constant]] ConstantBuffer<PushConstants> g_PushConstants;
++[[vk::binding(0, 2)]] ConstantBuffer<FsVertexBlock> g_VertexBlock;
++[[vk::binding(1, 2)]] ConstantBuffer<FsPixelBlock> g_PixelBlock;
++[[vk::binding(2, 2)]] ConstantBuffer<FsSharedBlock> g_SharedBlock;
  
 -#define g_Booleans                 vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 256)
 -#define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 260)
 -#define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 264)
 -#define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 272)
-+ByteAddressBuffer g_ConstantBuffer : register(t0, space2);
++static const uint VertexShaderConstants = 0;
++static const uint PixelShaderConstants = 0;
++static const uint SharedConstants = 0;
 +
-+template<typename T> T FsConstLoad(uint offset)
-+{
-+    return g_ConstantBuffer.Load<T>(offset);
-+}
++#define FsVertexConst(OFFSET) (g_VertexBlock.v[(OFFSET) / 16])
++#define FsPixelConst(OFFSET) (g_PixelBlock.v[(OFFSET) / 16])
++#define FsSharedConst(OFFSET) (g_SharedBlock.v[(OFFSET) / 16][((OFFSET) / 4) % 4])
 +
-+#define g_Booleans                 FsConstLoad<uint>(g_PushConstants.SharedConstants + 256)
-+#define g_SwappedTexcoords         FsConstLoad<uint>(g_PushConstants.SharedConstants + 260)
-+#define g_HalfPixelOffset          FsConstLoad<float2>(g_PushConstants.SharedConstants + 264)
-+#define g_AlphaThreshold           FsConstLoad<float>(g_PushConstants.SharedConstants + 272)
-+#define g_ResScale                 FsConstLoad<float2>(g_PushConstants.SharedConstants + 276)
++#define g_Booleans                 FsSharedConst(SharedConstants + 256)
++#define g_SwappedTexcoords         FsSharedConst(SharedConstants + 260)
++#define g_HalfPixelOffset          asfloat(uint2(FsSharedConst(SharedConstants + 264), FsSharedConst(SharedConstants + 268)))
++#define g_AlphaThreshold           asfloat(FsSharedConst(SharedConstants + 272))
++#define g_ResScale                 asfloat(uint2(FsSharedConst(SharedConstants + 276), FsSharedConst(SharedConstants + 280)))
  
  [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
  
@@ -71,7 +75,19 @@ index 1c74034..4075896 100644
  
  uint2 getTexture2DDimensions(Texture2D<float4> texture)
  {
-@@ -177,7 +201,8 @@ float4 tfetchR11G11B10(uint4 value)
+@@ -65,6 +89,11 @@ float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float
+     return texture.Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture));
+ }
+ 
++float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord)
++{
++    return g_Texture2DDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
++}
++
+ float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+ {
+     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+@@ -177,7 +206,8 @@ float4 tfetchR11G11B10(uint4 value)
  
  float4 tfetchTexcoord(uint swappedTexcoords, float4 value, uint semanticIndex)
  {
@@ -81,10 +97,10 @@ index 1c74034..4075896 100644
  }
  
  float4 cube(float4 value, inout CubeMapData cubeMapData)
-diff --git a/XenosRecomp/shader_recompiler.cpp b/XenosRecomp/shader_recompiler.cpp
-index 698a418..08d689f 100644
---- a/XenosRecomp/shader_recompiler.cpp
-+++ b/XenosRecomp/shader_recompiler.cpp
+diff --git i/XenosRecomp/shader_recompiler.cpp w/XenosRecomp/shader_recompiler.cpp
+index 698a418..d238bd0 100644
+--- i/XenosRecomp/shader_recompiler.cpp
++++ w/XenosRecomp/shader_recompiler.cpp
 @@ -1,3 +1,4 @@
 +#include <cmath>
  #include "shader_recompiler.h"
@@ -196,38 +212,52 @@ index 698a418..08d689f 100644
      if (instr.isPredicated)
      {
          indent();
-@@ -1154,12 +1174,14 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+@@ -337,7 +357,9 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
+     switch (instr.dimension)
+     {
+     case TextureDimension::Texture2D:
+-        print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
++        // Forgotten Sands: no offset = no argument: the fetch then does not have to ask for the texture's size
++        if (instr.opcode != FetchOpcode::TextureFetch || instr.offsetX != 0 || instr.offsetY != 0)
++            print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
+         break;
+     case TextureDimension::TextureCube:
+         out += ", cubeMapData";
+@@ -1154,13 +1176,15 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
              {
                  uint32_t tailCount = (isPixelShader ? 224 : 256) - constantInfo->registerIndex;
  
 -                println("#define {}(INDEX) select((INDEX) < {}, vk::RawBufferLoad<float4>(g_PushConstants.{}ShaderConstants + ({} + min(INDEX, {})) * 16, 0x10), 0.0)",
-+                // Forgotten Sands Step 45: FsConstLoad (32-bit handle, shader_common.h) instead of vk::RawBufferLoad
-+                // (64-bit address, needs shaderInt64). The text after "Constants + " is read back by the runtime.
-+                println("#define {}(INDEX) select((INDEX) < {}, FsConstLoad<float4>(g_PushConstants.{}ShaderConstants + ({} + min(INDEX, {})) * 16), 0.0)",
-                     constantName, tailCount, shaderName, constantInfo->registerIndex.get(), tailCount - 1);
+-                    constantName, tailCount, shaderName, constantInfo->registerIndex.get(), tailCount - 1);
++                // Forgotten Sands: uniform blocks (shader_common.h) instead of vk::RawBufferLoad (64-bit address, needs
++                // shaderInt64). The text after "Constants + " is read back by the runtime.
++                println("#define {}(INDEX) select((INDEX) < {}, Fs{}Const({}ShaderConstants + ({} + min(INDEX, {})) * 16), 0.0)",
++                    constantName, tailCount, shaderName, shaderName, constantInfo->registerIndex.get(), tailCount - 1);
              }
              else
              {
 -                println("#define {} vk::RawBufferLoad<float4>(g_PushConstants.{}ShaderConstants + {}, 0x10)",
-+                println("#define {} FsConstLoad<float4>(g_PushConstants.{}ShaderConstants + {})",
-                     constantName, shaderName, constantInfo->registerIndex * 16);
+-                    constantName, shaderName, constantInfo->registerIndex * 16);
++                println("#define {} Fs{}Const({}ShaderConstants + {})",
++                    constantName, shaderName, shaderName, constantInfo->registerIndex * 16);
              }
              
-@@ -1173,11 +1195,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+             for (uint16_t j = 0; j < constantInfo->registerCount; j++)
+@@ -1173,11 +1197,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
          {
              for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
              {
 -                println("#define {}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
-+                println("#define {}_Texture{}DescriptorIndex FsConstLoad<uint>(g_PushConstants.SharedConstants + {})",
++                println("#define {}_Texture{}DescriptorIndex FsSharedConst(SharedConstants + {})",
                      constantName, TEXTURE_DIMENSIONS[j], j * 64 + constantInfo->registerIndex * 4);
              }
  
 -            println("#define {}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
-+            println("#define {}_SamplerDescriptorIndex FsConstLoad<uint>(g_PushConstants.SharedConstants + {})",
++            println("#define {}_SamplerDescriptorIndex FsSharedConst(SharedConstants + {})",
                  constantName, std::size(TEXTURE_DIMENSIONS) * 64 + constantInfo->registerIndex * 4);
  
              samplers.emplace(constantInfo->registerIndex, constantName);
-@@ -1464,7 +1486,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+@@ -1464,7 +1488,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
              print("\tfloat4 r{} = ", i);
              if (isPixelShader && i == ((shader->fieldC >> 8) & 0xFF))
              {

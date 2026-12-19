@@ -836,19 +836,19 @@ struct UploadAllocator
 };
 static UploadAllocator g_uploadAllocators[NUM_FRAMES];
 
-// Step 45 (GitHub ForgottenSands#5, Adreno 720 with Qualcomm's driver: "lacks shaderInt64"): the shaders used to read
-// their constant blocks through 64-bit buffer addresses, which needs shaderInt64. Now the three blocks of a draw are
-// written into one 16 MB storage buffer, bound as descriptor set 2 ("g_ConstantBuffer" in shader_common.h), and the
-// push constants hold their 32-bit byte offsets. Each buffer has its own descriptor set, written once when the buffer
-// is made and never changed (so no update-after-bind is needed). A frame normally fits in the first buffer; when it
-// does not, the next buffer's set is bound and the draw's blocks are written again into it (generation changes).
-// (A first version bound 8 buffers as an indexed array: the Odin's Qualcomm driver refused most pipelines with it.)
+// The shaders' constants. Step 45 (GitHub ForgottenSands#5, Adreno 720 with Qualcomm's driver: "lacks shaderInt64"): the
+// three blocks of a draw are written into one 16 MB buffer, bound as descriptor set 2 with the offset of each block
+// (dynamic uniform buffers; first they were read from one storage buffer, see shader_common.h). Each buffer has its own
+// descriptor set, written once when the buffer is made and never changed (so no update-after-bind is needed). A frame
+// normally fits in the first buffer; when it does not, the next buffer is used and the draw's blocks are written again
+// into it (generation changes).
 static RenderDescriptorSetBuilder g_constSetBuilder;
 
 struct ConstAllocator
 {
     static constexpr uint32_t SIZE = 16 * 1024 * 1024;
     static constexpr uint32_t MAX_BUFFERS = 8; // per frame
+    static constexpr uint32_t VERTEX_BYTES = 256 * 16, PIXEL_BYTES = 224 * 16, SHARED_BYTES = 18 * 16; // Fs...Block in shader_common.h
 
     std::unique_ptr<RenderBuffer> buffers[MAX_BUFFERS];
     std::unique_ptr<RenderDescriptorSet> sets[MAX_BUFFERS];
@@ -857,14 +857,15 @@ struct ConstAllocator
     uint32_t index = 0;
     uint32_t offset = 0;
     uint32_t generation = 0; // changes when the buffer in use changes: offsets from before are no longer valid
-    bool rebind = false;     // the buffer in use changed: bind its set before the next draw
 
     void createBuffer()
     {
         buffers[created] = g_device->createBuffer(RenderBufferDesc::UploadBuffer(SIZE, RenderBufferFlag::STORAGE | RenderBufferFlag::CONSTANT));
         memory[created] = reinterpret_cast<uint8_t*>(buffers[created]->map());
         sets[created] = g_constSetBuilder.create(g_device.get());
-        sets[created]->setBuffer(0, buffers[created].get());
+        sets[created]->setBuffer(0, buffers[created].get(), VERTEX_BYTES);
+        sets[created]->setBuffer(1, buffers[created].get(), PIXEL_BYTES);
+        sets[created]->setBuffer(2, buffers[created].get(), SHARED_BYTES);
         created++;
     }
 
@@ -880,7 +881,6 @@ struct ConstAllocator
             return false;
         offset = 0;
         generation++;
-        rebind = true;
         if (index + 1 < MAX_BUFFERS)
         {
             index++;
@@ -2905,8 +2905,6 @@ static void SetGlobalBindings()
     commandList->setGraphicsPipelineLayout(g_pipelineLayout.get());
     commandList->setGraphicsDescriptorSet(g_textureDescriptorSet.get(), TEXTURE_SET);
     commandList->setGraphicsDescriptorSet(g_samplerDescriptorSet.get(), SAMPLER_SET);
-    commandList->setGraphicsDescriptorSet(g_constAllocators[g_frame].set(), CONSTANT_SET); // Step 45
-    g_constAllocators[g_frame].rebind = false;
 }
 
 // Step 35: viewport / scissor / vertex and index buffer bindings are only sent when they change (they are
@@ -4165,9 +4163,10 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
     for (uint32_t i = 0; i < SAMPLER_RESERVED_COUNT; i++)
         g_samplerDescriptorSet->setSampler(i, g_reservedSamplers[i].get());
 
-    // Step 45: set 2 = the shader constant buffers (ConstAllocator; register(t0, space2) in shader_common.h).
+    // Step 45: set 2 = the shader constant buffers (ConstAllocator; FsVertexBlock and the others in shader_common.h).
     g_constSetBuilder.begin();
-    g_constSetBuilder.addByteAddressBuffer(0, 1);
+    for (uint32_t i = 0; i < 3; i++) // vertex, pixel, shared
+        g_constSetBuilder.addDynamicConstantBuffer(i);
     g_constSetBuilder.end();
     layoutBuilder.addDescriptorSet(g_constSetBuilder);
 
@@ -4634,7 +4633,7 @@ static bool TryStartAsyncCompile()
 static std::mutex g_shaderFilesMutex;
 static std::unordered_map<std::string, std::string> g_shaderFiles; // file name -> contents
 static std::atomic<bool> g_shaderFilesReady{false};
-#define SHADER_CACHE_PREFIX "v9_" // Step 45 (was v7_; v8_ = a test build only): change it whenever the translated SPIR-V changes
+#define SHADER_CACHE_PREFIX "v10_" // uniform blocks (Step 45 was v9_): change it whenever the translated SPIR-V changes
 static void PreloadShaderCache()
 {
     std::thread([]
@@ -6582,13 +6581,8 @@ static bool PrepareDraw(uint32_t primitiveType, const uint8_t* upStrideOverride 
     memcpy(sharedMem, &g_sharedConstants, sizeof(g_sharedConstants));
     g_lastVsConstMem = consts.memory[consts.index] + s_vsAddr; // (FlashSetCx, if it has to move to a new buffer)
     g_lastSharedConstMem = sharedMem;
-    if (consts.rebind)
-    {
-        commandList->setGraphicsDescriptorSet(consts.set(), CONSTANT_SET);
-        consts.rebind = false;
-    }
     uint32_t addresses[3] = { s_vsAddr, s_psAddr, sharedAddr };
-    commandList->setGraphicsPushConstants(0, addresses, 0, sizeof(addresses));
+    commandList->setGraphicsDescriptorSetOffsets(consts.set(), CONSTANT_SET, addresses, 3);
     memcpy(g_lastConstAddresses, addresses, sizeof(addresses)); // (FlashSetCx)
     g_lastPsConstBytes = psBytes;
 
@@ -9328,13 +9322,8 @@ namespace
         for (size_t k = 8; k < bytes / 4; k++)
             reinterpret_cast<uint32_t*>(pscMem)[k] = ByteSwap(g_psConstSrc[k]);
         memcpy(pscMem, cx, 32);
-        if (consts.rebind)
-        {
-            g_commandLists[g_frame]->setGraphicsDescriptorSet(consts.set(), CONSTANT_SET);
-            consts.rebind = false;
-        }
         uint32_t addresses[3] = { g_lastConstAddresses[0], pscAddr, g_lastConstAddresses[2] };
-        g_commandLists[g_frame]->setGraphicsPushConstants(0, addresses, 0, sizeof(addresses));
+        g_commandLists[g_frame]->setGraphicsDescriptorSetOffsets(consts.set(), CONSTANT_SET, addresses, 3);
     }
 
     // A shape changed `gap` seconds after its own previous change: the Flash frame time is the median of the
