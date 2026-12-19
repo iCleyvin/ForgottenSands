@@ -4821,22 +4821,71 @@ static bool ReadShaderCacheFile(const std::filesystem::path& path, std::string& 
 // else means "all". Uploading only those bytes per draw saves most of the constant byte-swapping.
 static uint32_t ConstantBytesUsed(const std::string& hlsl, const char* name, uint32_t full)
 {
+    // Every constant of the translation is a macro:
+    //   #define g_Time Fs..Const(<name> + 896)
+    //   #define g_World(INDEX) select((INDEX) < 248, Fs..Const(<name> + (8 + min(INDEX, 247)) * 16), 0.0)
+    // The indexed ones are open ended (nearly every shader has one): what counts is the index they are called with, a
+    // number or an expression with a register (bones: all of it). Counting the declarations instead had 3.4 KB converted
+    // per draw and stage where 0.9 KB are read.
+    struct Constant { uint32_t first = 0, last = 0; bool indexed = false; };
+    ankerl::unordered_dense::map<std::string_view, Constant> constants;
+    const std::string_view text(hlsl);
     const std::string key = std::string(name) + " + ";
     uint32_t end = 0;
-    for (size_t pos = hlsl.find(key); pos != std::string::npos; pos = hlsl.find(key, pos))
+    size_t known = 0, total = 0;
+    for (size_t pos = text.find("#define "); pos != std::string_view::npos; pos = text.find("#define ", pos + 8))
     {
-        pos += key.size();
-        if (pos < hlsl.size() && isdigit(uint8_t(hlsl[pos])))
-            end = std::max(end, uint32_t(strtoul(hlsl.c_str() + pos, nullptr, 10)) + 16);
+        const std::string_view line = text.substr(pos, text.find('\n', pos) - pos);
+        const size_t at = line.find(key);
+        if (at == std::string_view::npos)
+            continue;
+        const size_t nameEnd = line.find_first_of("( ", 8);
+        Constant c;
+        const std::string offset(line.substr(at + key.size()));
+        unsigned first = 0, last = 0;
+        if (sscanf(offset.c_str(), "(%u + min(INDEX, %u)) * 16", &first, &last) == 2)
+            c = { first, first + last, true };
+        else if (isdigit(uint8_t(offset[0])))
+            c.first = c.last = uint32_t(strtoul(offset.c_str(), nullptr, 10)) / 16;
         else
-        {
-            unsigned first = 0, last = 0;
-            if (sscanf(hlsl.c_str() + pos, "(%u + min(INDEX, %u)) * 16", &first, &last) != 2)
-                return full;
-            end = std::max(end, (first + last + 1) * 16);
-        }
+            return full;
+        constants[line.substr(8, nameEnd - 8)] = c;
+        known++;
     }
-    return std::min(full, AlignUp(end, 64));
+    for (size_t pos = text.find(key); pos != std::string_view::npos; pos = text.find(key, pos + key.size()))
+        total++;
+    if (known != total || known == 0) // read some other way
+        return known == total ? 0 : full;
+    for (size_t pos = 0; pos < text.size();)
+    {
+        if (text.compare(pos, 8, "#define ") == 0)
+        {
+            pos = std::min(text.find('\n', pos), text.size());
+            continue;
+        }
+        if (!isalpha(uint8_t(text[pos])) && text[pos] != '_') { pos++; continue; }
+        size_t stop = pos;
+        while (stop < text.size() && (isalnum(uint8_t(text[stop])) || text[stop] == '_')) stop++;
+        if (auto it = constants.find(text.substr(pos, stop - pos)); it != constants.end())
+        {
+            // (the Direct3D declaration of the same constant is not a use: g_World[3] : packoffset(c8);)
+            size_t after = stop;
+            if (after < text.size() && text[after] == '[') after = std::min(text.find(']', after), text.size() - 1) + 1;
+            if (text.compare(after, 13, " : packoffset") == 0) { pos = after; continue; }
+            const Constant& c = it->second;
+            uint32_t last = c.last;
+            if (c.indexed && stop < text.size() && text[stop] == '(')
+            {
+                size_t digits = stop + 1;
+                while (digits < text.size() && isdigit(uint8_t(text[digits]))) digits++;
+                if (digits > stop + 1 && digits < text.size() && text[digits] == ')')
+                    last = std::min(c.last, c.first + uint32_t(strtoul(text.data() + stop + 1, nullptr, 10)));
+            }
+            end = std::max(end, (last + 1) * 16);
+        }
+        pos = stop;
+    }
+    return std::min(full, std::max(64u, AlignUp(end, 64)));
 }
 
 // The translation of one shader container: cached SPIR-V or a fresh translation, and what the shader reads.
@@ -5326,7 +5375,7 @@ static void ReadLiveValues()
 }
 
 // Sampler table index for the sampler words of a texture fetch constant (word 0, word 3, word 5).
-static uint32_t SamplerIndexFromFetch(uint32_t i, uint32_t data0, uint32_t data3, uint32_t data5, bool linear = false)
+static uint32_t FindSamplerIndex(uint32_t i, uint32_t data0, uint32_t data3, uint32_t data5, bool linear)
 {
     RenderSamplerDesc desc;
     static const bool s_logAddr = getenv("FS_LOG_SAMPLERS") != nullptr;
@@ -5390,6 +5439,26 @@ static uint32_t SamplerIndexFromFetch(uint32_t i, uint32_t data0, uint32_t data3
         g_samplerDescriptorSet->setSampler(index - 1, sampler.get());
     }
     return index - 1;
+}
+
+// The answers given last, by the words that decide them (FindSamplerIndex builds a whole description for each call).
+static uint32_t SamplerIndexFromFetch(uint32_t i, uint32_t data0, uint32_t data3, uint32_t data5, bool linear = false)
+{
+    struct Known { uint32_t data0 = 0, data3 = 0, border = 0, version = ~0u, index = 0; };
+    static Known s_known[256]; // (render thread only, like the table)
+    static const bool s_test = getenv("FS_TEST_SAMPLER_FALLBACK") != nullptr;
+    const uint32_t d0 = data0 & 0x7FC03, border = (data5 & 3) | (linear ? 4 : 0); // type, address modes; border colour
+    if (s_test || (data0 & 3) != 2)
+        return FindSamplerIndex(i, data0, data3, data5, linear);
+    auto& k = s_known[((d0 ^ data3 ^ (border << 5)) * 2654435761u) >> 24];
+    if (k.data0 != d0 || k.data3 != data3 || k.border != border || k.version != g_live.version)
+    {
+        const uint32_t index = FindSamplerIndex(i, data0, data3, data5, linear);
+        if (index == 0) // (the fallback of a full table is not remembered)
+            return 0;
+        k = { d0, data3, border, g_live.version, index };
+    }
+    return k.index;
 }
 
 static void FlushGuestDeviceState()
@@ -5873,6 +5942,11 @@ static uint32_t FakeTextureHeader(const be<uint32_t>* fetch)
     std::array<uint32_t, 6> key;
     for (int i = 0; i < 6; i++) key[i] = fetch[i];
     if (key[1] < 0x20000000) key[1] |= 0xA0000000; // GPU (physical) address -> our 0xA0000000 view
+    // The last answers, so that most draws do not walk the tree (render thread only).
+    static struct { std::array<uint32_t, 6> key; uint32_t header; } s_recent[512];
+    auto& recent = s_recent[((key[1] ^ (key[1] >> 12) ^ (key[0] * 31) ^ (key[2] * 17) ^ key[3] ^ key[5]) * 2654435761u) >> 23];
+    if (recent.header != 0 && recent.key == key)
+        return recent.header;
     static std::map<std::array<uint32_t, 6>, uint32_t> s_headers;
     auto [it, inserted] = s_headers.try_emplace(key, 0);
     if (inserted)
@@ -5883,6 +5957,8 @@ static uint32_t FakeTextureHeader(const be<uint32_t>* fetch)
         h[0] = XCOMMON_TEXTURE | 0x10000; // type texture, one reference
         for (int i = 0; i < 6; i++) h[7 + i] = key[i];
     }
+    recent.key = key;
+    recent.header = it->second;
     return it->second;
 }
 // Forgotten Sands records draws on several devices at once (DeviceScope): take the vertex streams and
@@ -6776,7 +6852,15 @@ static bool PrepareDraw(uint32_t primitiveType, const uint8_t* upStrideOverride 
         static RenderVertexBufferView s_views[16];
         if (!g_vbCacheValid || memcmp(s_views, views, sizeof(views)) != 0)
         {
-            commandList->setVertexBuffers(0, views, 16, slots);
+            // Only the slots that changed: most draws use one or two streams.
+            uint32_t from = 0, to = 16;
+            if (g_vbCacheValid)
+            {
+                auto same = [&](uint32_t k) { return s_views[k].buffer.ref == views[k].buffer.ref && s_views[k].buffer.offset == views[k].buffer.offset; };
+                while (from < 15 && same(from)) from++;
+                while (to > from + 1 && same(to - 1)) to--;
+            }
+            commandList->setVertexBuffers(from, views + from, to - from, slots + from);
             memcpy(s_views, views, sizeof(views));
             g_vbCacheValid = true;
         }
@@ -8433,8 +8517,22 @@ static void ReplayCommandBuffer(PendingCommandBuffer* pcb)
         if (g_traceFrame) TraceEvent(fmt::format("cb replay {} draws targets{} vsc hash {:016X} c0 ({:.3f} {:.3f} {:.3f} {:.3f}) log2|c0| hist{}", pcb->draws.size(), t,
             XXH3_64bits(snap + DEV_VS_CONST, 8 * 16), float(f[0]), float(f[1]), float(f[2]), float(f[3]), h));
     }
-    for (auto& dd : pcb->draws)
+    for (size_t drawIndex = 0; drawIndex < pcb->draws.size(); drawIndex++)
     {
+        auto& dd = pcb->draws[drawIndex];
+        // Another core wrote the snapshot: without this PrepareDraw waited for memory on every line of constants it
+        // converts (a quarter of its time on a Cortex-A76). The first 1 KB of each block is what most shaders read.
+        if (drawIndex + 1 < pcb->draws.size())
+        {
+            const uint8_t* next = G2H<uint8_t>(pcb->draws[drawIndex + 1].snapshot);
+            for (uint32_t o = 0; o < 1024; o += 64)
+            {
+                __builtin_prefetch(next + DEV_VS_CONST + o);
+                __builtin_prefetch(next + DEV_PS_CONST + o);
+            }
+            for (uint32_t o = 0x480; o < 0x640; o += 64) __builtin_prefetch(next + o);    // fetch constants
+            for (uint32_t o = 0x3140; o < 0x3280; o += 64) __builtin_prefetch(next + o);  // streams, textures, targets, shaders
+        }
         if (dd.poolMark && g_deferPoolTotal.load() - dd.poolMark > DEFER_POOL_SIZE - 0x100000) { g_poolOverwrites++; LOG_FIRST(20, "[gpu] defer pool overwrote a draw still waiting for replay ({} frames old, cb 0x{:08X}) - skipped", g_presentedFrames.load() - dd.frame, pcb->cbObject); continue; }
         if (g_presentedFrames.load() > dd.frame + 8) LOG_FIRST(20, "[gpu] note: replaying a draw recorded {} frames ago (cb 0x{:08X}, {} draws)", g_presentedFrames.load() - dd.frame, pcb->cbObject, pcb->draws.size());
         // FS_TEST_REPLAY_DELAY_US=<n> (tests): burn n microseconds per replayed draw - a render thread as slow as
