@@ -7864,10 +7864,13 @@ static void ClearInternal(uint32_t flags, const RenderRect* rect, const float* c
     // Odin's GPU (a tile renderer) lost blocks of the first draws after such a clear. Now the clear is the load
     // operation of the render pass the following draws go into (colour and depth as they are bound), which is how
     // tile renderers want it - and it saves loading the old contents. Measured on the Odin: NOT better than the old
-    // way (so it is opt-in, FS_PASS_CLEAR=1); what helps is repeating the clear command right before the first draw
+    // way there; what helps is repeating the clear command right before the first draw
     // (ReclearDepthBeforeDraw: holes ~50x rarer) and not interrupting the pass after it (DirectOnDemand).
     {
-        static const bool s_passClear = getenv("FS_PASS_CLEAR") != nullptr; // opt-in: on the Odin it was no better (holes in 4 of 8 runs, up to 57 of 150 frames)
+        // On by default on Arm GPUs (vendor 0x13B5): a Mali-G57 spends less (the old contents are not read back into the
+        // tiles) and showed no holes. Off elsewhere: on the Odin's Adreno it was no better (holes in 4 of 8 runs, up to 57
+        // of 150 frames). FS_PASS_CLEAR=0 / 1 decides it by hand.
+        static const bool s_passClear = [] { const char* e = getenv("FS_PASS_CLEAR"); return e ? atoi(e) != 0 : uint32_t(g_device->getDescription().vendor) == 0x13B5; }();
         if (s_passClear && rect == nullptr && (clearColor || clearDepth) && (!clearColor || (flags & 0xF) == 0xF))
         {
             GuestSurface* rt = g_renderTarget;
