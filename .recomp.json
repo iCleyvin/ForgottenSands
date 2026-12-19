@@ -1,0 +1,18 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Prince of Persia: The Forgotten Sands",
+  "wikidata": "Q917588",
+  "system": "Xbox 360",
+  "type": "recomp",
+  "project": "Forgotten Sands on Mali",
+  "status": "in-progress",
+  "targets": ["Android"],
+  "toolchain": "XenonRecomp",
+  "approach": "Static recompilation, Vulkan 1.1 renderer made to run on Mali GPUs",
+  "maintainers": [{ "name": "iCleyvin", "link": "https://github.com/iCleyvin" }],
+  "links": [
+    { "label": "Website", "url": "https://icleyvin.github.io/ForgottenSands/" },
+    { "label": "Original project", "url": "https://github.com/retrogameworld/ForgottenSands" }
+  ],
+  "notes": "Fork of retrogameworld's port for Mali GPUs with Vulkan 1.1. Tested on one phone (Mali-G57, Helio G99) at 854x480: 25 to 35 fps. Source only, no build published. Known crash after a long session. Bring your own disc."
+}
