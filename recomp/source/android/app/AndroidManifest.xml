@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Step 37: Forgotten Sands Recompiled for Android (SDL activity around libmain.so). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.fsrecomp.forgottensands"
-    android:versionCode="13"
-    android:versionName="1.4.8">
+    package="dev.cleyvin.forgottensands"
+    android:versionCode="1"
+    android:versionName="1.4.8-mali.1">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
@@ -13,7 +13,7 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <application android:label="Forgotten Sands"
+    <application android:label="Forgotten Sands Mali"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:hasFragileUserData="true"
@@ -23,7 +23,7 @@
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
         android:hardwareAccelerated="true">
         <activity android:name="com.fsrecomp.forgottensands.SetupActivity"
-            android:label="Forgotten Sands"
+            android:label="Forgotten Sands Mali"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
             android:exported="true">
@@ -33,7 +33,7 @@
             </intent-filter>
         </activity>
         <activity android:name="com.fsrecomp.forgottensands.GameActivity"
-            android:label="Forgotten Sands"
+            android:label="Forgotten Sands Mali"
             android:alwaysRetainTaskState="true"
             android:launchMode="singleInstance"
             android:screenOrientation="sensorLandscape"
