@@ -61,7 +61,7 @@ del juego, en **Opciones**, **Idioma de voz**.
   más pesada: unos 10 fotogramas por segundo en nuestro Helio G99, donde 1092x480 va igual que la imagen 16:9 de la consola.
 - **Medidor de rendimiento**: viene apagado. En **Ajustes** hay tres diseños: solo los fps, una línea arriba o un recuadro en la
   esquina. Los dos últimos enseñan también la media, el fotograma más lento de cada segundo (ms), la GPU, la CPU que usa el juego, y la
-  temperatura y el consumo de la batería.
+  temperatura y el consumo de la batería. Dibujarlo cuesta algo: la línea, alrededor de 1 fps de 28 en nuestro teléfono.
 
 **Si algo falla**, [cuéntanoslo aquí](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Desinstalar la app borra el juego y tus partidas.
 

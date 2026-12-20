@@ -60,7 +60,8 @@ menu, under **Options**, **Voice Language**.
   heaviest: about 10 frames per second on our Helio G99, where 1092x480 gives the same as the console's 16:9 picture.
 - **Performance meter**: off at first. **Settings** has three designs: only the fps, one line at the top or a box in the corner.
   The last two also show the average, the slowest frame of each second (ms), the GPU, the CPU the game uses, and the
-  battery's temperature and power.
+  battery's temperature and power. Drawing it has a cost: the line
+  takes about 1 fps of 28 on our phone.
 
 **If something fails**, [tell us here](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Uninstalling the app deletes the game and your saves.
 
