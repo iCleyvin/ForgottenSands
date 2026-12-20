@@ -1,4 +1,4 @@
-# Paths of the Linux build (everything can be overridden from the environment). Layout: see LINUX.md.
+# Paths of the Linux build (everything can be overridden from the environment). Layout: see recomp/BUILDING.md.
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export FS_ROOT=${FS_ROOT:-$(cd "$HERE/../../../../.." && pwd)}
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}

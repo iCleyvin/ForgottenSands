@@ -1,119 +1,70 @@
-# Building from source
+# Building the Android app
 
-You need your own copy of the game: the translated CPU code is generated from the game's `default.xex` and is not
-part of this repository.
-
-## Tools
-
-- Windows 10 / 11 x64
-- Visual Studio 2022 (C++ workload; the build uses its `clang-cl`)
-- CMake 3.20+ and Ninja
-- Vulkan SDK 1.3 or newer
-- Git and Python 3.12
+On Linux, without Gradle. You need your own copy of the game. The translated code is generated from your `default.xex`: keep it, and everything under `builds/`, to yourself.
 
 ## Layout
 
-The CMake files expect this layout (the names under `tools` matter):
+The repository is used in place, as `repo/`:
 
 ```
-<project folder>\
-  src\                      <- the contents of this repository's recomp\source\ folder
-  game\                     <- your unpacked game (default.xex, Data360*.forge, ...)
-  tools\
-    XenonRecomp\            <- https://github.com/hedge-dev/XenonRecomp (built, see below)
-    XenosRecomp\            <- https://github.com/hedge-dev/XenosRecomp
-    UnleashedRecomp\        <- https://github.com/hedge-dev/UnleashedRecomp (only its thirdparty\ folder is used)
-    ffmpeg\                 <- an LGPL shared FFmpeg build for Windows x64 (bin\, include\, lib\)
-  builds\
+<project folder>/
+  repo/      <- this repository
+  game/      <- default.xex of the Xbox 360 disc (the rest of the game is only needed on the phone)
+  tools/     <- XenonRecomp, XenosRecomp, UnleashedRecomp/thirdparty, dxc-src, ffmpeg-src
+  builds/    <- everything that is generated
 ```
 
-Clone the three hedge-dev repositories with `--recursive` (they use submodules), check out the commits listed in
-`source/patches/versions.txt` and apply this project's changes to them:
+Clone [XenonRecomp](https://github.com/hedge-dev/XenonRecomp), [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) and
+[UnleashedRecomp](https://github.com/hedge-dev/UnleashedRecomp) (only its `thirdparty/` folder is used) with `--recursive`,
+DirectXShaderCompiler v1.8.2505.1 as `dxc-src` and FFmpeg as `ffmpeg-src`. `source/patches/versions.txt` has the address and
+the commit of each one with changes. Check them out and apply the five patches:
 
-```
-git -C tools\XenonRecomp apply <repository>\source\patches\XenonRecomp.diff
-git -C tools\XenosRecomp apply <repository>\source\patches\XenosRecomp.diff
-git -C tools\UnleashedRecomp\thirdparty\plume apply <repository>\source\patches\plume.diff
-git -C tools\UnleashedRecomp\thirdparty\SDL apply <repository>\source\patches\SDL.diff
+```sh
+P=$PWD/repo/recomp/source/patches
+git -C tools/XenonRecomp apply $P/XenonRecomp.diff
+git -C tools/XenosRecomp apply $P/XenosRecomp.diff
+git -C tools/UnleashedRecomp/thirdparty/plume apply $P/plume.diff
+git -C tools/UnleashedRecomp/thirdparty/SDL apply $P/SDL.diff
+git -C tools/ffmpeg-src apply $P/ffmpeg.diff
 ```
 
- FFmpeg: for example the
-`ffmpeg-n8.1-latest-win64-lgpl-shared` build from https://github.com/BtbN/FFmpeg-Builds.
+Custom GPU drivers (Settings, GPU driver) need [libadrenotools](https://github.com/bylaws/libadrenotools), cloned with
+`--recursive` into `tools/`. Without it the app builds, and that setting says they are not supported.
+
+Build XenonRecomp and XenosRecomp with the system's clang: `cmake -S tools/XenonRecomp -B tools/XenonRecomp/build -G Ninja
+-DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++`, then `cmake --build`.
+
+Android SDK: `ndk;29.0.14206865`, `cmake;3.31.6`, `build-tools;35.0.1`, `platforms;android-35`, and a JDK 17.
+NDK 28 does not work (its C++ library has no `std::atomic_ref`).
 
 ## Steps
 
-From a "x64 Native Tools Command Prompt for VS 2022", in `<project folder>`:
+```sh
+export JAVA_HOME=/path/to/jdk
+L=repo/recomp/source/android/linux
+bash $L/build_dxc.sh                        # once: the shader compiler
+bash repo/recomp/source/android/build_ffmpeg.sh   # once: FFmpeg (set the paths at its top)
+bash $L/build_game.sh                       # translates default.xex, builds the game code and libmain.so
+DEBUGGABLE=1 bash $L/build_apk.sh           # builds/android_apk/ForgottenSands.apk
+```
 
-1. **Build the tools** (XenonRecomp and XenosRecomp), Release, with clang-cl and Ninja:
-   ```
-   cmake -S tools\XenonRecomp -B tools\XenonRecomp\build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
-   cmake --build tools\XenonRecomp\build
-   cmake -S tools\XenosRecomp -B tools\XenosRecomp\build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
-   cmake --build tools\XenosRecomp\build
-   ```
-2. **Translate the game's code.** `src\config\FS.toml` points at `..\..\game\default.xex` and writes to
-   `..\..\builds\ppc` (relative paths; run it from `src\config`):
-   ```
-   cd src\config
-   ..\..\tools\XenonRecomp\build\XenonRecomp\XenonRecomp.exe FS.toml ..\..\tools\XenonRecomp\XenonUtils\ppc_context.h
-   cd ..\..
-   ```
-   This writes about 370 `ppc_recomp.*.cpp` files (220 MB) into `builds\ppc`. They contain translated game code:
-   keep them to yourself.
-3. **Build the program** (the recompiled code library is built as part of it):
-   ```
-   cmake -S src -B builds\runtime -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DFS_BUILD_PPC=ON
-   cmake --build builds\runtime --target ForgottenSandsRecomp
-   ```
-   The first build takes a long time (the translated code is large).
-4. Copy `avcodec-62.dll`, `avformat-62.dll`, `avutil-60.dll`, `swresample-6.dll` from `tools\ffmpeg\bin` and
-   `dxcompiler.dll` from `tools\XenosRecomp\thirdparty\dxc-bin\bin\x64` next to `builds\runtime\ForgottenSandsRecomp.exe`
-   and start it with `--game <project folder>\game`.
+`env.sh` holds the paths; every one can be set from outside. `KEYSTORE`, `KEYSTORE_PASS` and `KEY_ALIAS` choose the
+signing key (default: this computer's Android debug key).
 
-## Useful options for development
+## Profile-guided build (optional; 23.7 to 25.7 fps here, together with other changes)
 
-`--game <folder>`, `--headless` (no window), `--timeout <seconds>`, `--shot <seconds> <file.bmp>`,
-`--input-script <file>` (scripted controller input, see `source/runtime/hid/input_script.cpp`), `--any-xex` (skip the
-game version check). Many diagnostic switches are environment variables named `FS_*`; they are described in the
-comments where the code reads them.
+1. Configure `recomp/source/ppc_lib` and `recomp/source` in new build folders with `-DCMAKE_CXX_FLAGS="-fprofile-generate
+   -mllvm -vp-counters-per-site=2"`, the second one also with `-DCMAKE_SHARED_LINKER_FLAGS=-fprofile-generate` and
+   `-DFS_PPC_LIB=<the first folder>/libForgottenSandsPPC.a`. Package it with `LIBMAIN=<folder>/libmain.so bash $L/build_apk.sh`.
+2. In the app's `files/env.txt` put `LLVM_PROFILE_FILE=<app files>/juego.profraw` and `FS_LIVE=<app files>/live.txt`. Play a few
+   minutes of varied places, then write `profile` into `live.txt`: the profile is written while the game runs.
+3. `llvm-profdata merge`, and configure both again with `-fprofile-use=<file>.profdata -Wno-profile-instr-unprofiled
+   -Wno-profile-instr-out-of-date`. With a new profile in the same folders build with `--clean-first`: ninja does not see that
+   the profile changed.
 
-## Android
+The profile comes from your own copy of the game: keep it to yourself.
 
-The Android app is built on Windows with the Android SDK tools, without Gradle. The scripts are in `source/android`
-(copy it to `<project folder>\android`); the paths at the top of each script name the tool folders and the project
-folder, change them to yours.
+## For development
 
-Tools: Android NDK 29.0.14206865, Android SDK build-tools 35 and platform android-35, CMake 3.31 (from the SDK),
-JDK 17, Git for Windows (Git Bash) and LLVM for Windows (FFmpeg's helper tools). Sources: DirectXShaderCompiler
-v1.8.2505.1 in `tools\dxc-src` and FFmpeg 8.1.3 in `tools\ffmpeg-src`.
-
-1. Translate the game's code (step 2 above): the same `builds\ppc` files are used.
-2. `android\build_ppc.bat` builds the translated code for ARM64 (`builds\android_ppc`).
-3. `android\build_dxc.bat` builds DirectXShaderCompiler for Android (`builds\android_dxc`).
-4. `android\build_ffmpeg.bat` builds a small static FFmpeg for Android (`builds\android_ffmpeg`).
-5. `android\build_runtime.bat` builds the game program as `libmain.so` (`builds\android_runtime`).
-6. In Git Bash: `sh android/build_apk.sh` packs and signs `builds/android_apk/ForgottenSands.apk`. The first run makes
-   a signing key `android\fsrecomp.keystore` for you (keep it: updates must be signed with the same key).
-   `DEBUGGABLE=1` makes a debuggable build for profiling.
-
-Custom GPU drivers (Settings > GPU driver) need libadrenotools: clone it with its submodule into
-`tools/libadrenotools` (`git clone --recursive https://github.com/bylaws/libadrenotools`); the Android CMake build
-picks it up and the APK script adds its hook libraries. Without it the app builds, and the setting reports that custom
-drivers are not supported.
-
-For development, `files/env.txt` in the app's folder can hold `KEY=VALUE` lines that the game reads as environment
-variables (the `FS_*` switches above).
-
-## Releasing a new version
-
-The PC Port and the Android Port have their own version numbers, changelogs and releases (tags `pc-v<version>` and
-`android-v<version>`). Versions are 1.0, 1.1, 1.2, ... for changes and fixes, 2.0 for big changes. For every release:
-
-1. Android only: raise `android:versionName` (the new version) and `android:versionCode` (+1) in
-   `source/android/app/AndroidManifest.xml`.
-2. Add a `## <version> (<date>)` entry with the changes at the top of the port's changelog
-   ([PC](../pc-port/CHANGELOG.md), [Android](../android-port/CHANGELOG.md)), and update the version line and the
-   "Changelog" section of its README.
-3. Build the program, put the zip / APK into `release/pc-port/` or `release/android-port/` of the repository folder,
-   and upload with `upload.bat pc` or `upload.bat android`. The upload takes the version from the top of that
-   changelog (that entry becomes the release notes) and stops if that version was already released.
+`files/env.txt` in the app's folder can hold `KEY=VALUE` lines that the game reads as environment variables. The `FS_*`
+switches are described in the comments where the code reads them.
