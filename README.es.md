@@ -1,11 +1,12 @@
-# Prince of Persia: Las Arenas Olvidadas, nativo en móviles Android modestos
+# Prince of Persia: Las Arenas Olvidadas, port nativo de Android para móviles modestos (Mali)
 
 <img src="recomp/source/android/app/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="Icono de la app">
 
 [English](README.md) · **Español** · [página web](https://icleyvin.github.io/ForgottenSands/es/) · [descarga](https://github.com/iCleyvin/ForgottenSands/releases/latest)
 
-Un port nativo de Android para móviles modestos con GPU Mali y Vulkan 1.1. Sin emulador. No es oficial: Prince of Persia
-es una marca de Ubisoft Entertainment, que no tiene relación con este proyecto.
+Un port nativo de Android para móviles modestos con GPU Mali y Vulkan 1.1. Sin emulador. Es un fork del port de
+[retrogameworld](https://github.com/retrogameworld/ForgottenSands), que fue el primero; si tu teléfono no tiene una GPU Mali,
+prueba antes ese. No es oficial: Prince of Persia es una marca de Ubisoft Entertainment, que no tiene relación con este proyecto.
 
 **Necesitas tu propio disco de Xbox 360.** En este repositorio no hay nada del juego: ni datos, ni ejecutable, ni código traducido.
 La app lleva el programa del juego traducido para móviles; sin los archivos de tu disco no hace nada.

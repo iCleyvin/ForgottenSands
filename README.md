@@ -1,11 +1,12 @@
-# Prince of Persia: The Forgotten Sands, native on budget Android phones
+# Prince of Persia: The Forgotten Sands, native Android port for budget phones (Mali)
 
 <img src="recomp/source/android/app/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="App icon">
 
 **English** · [Español](README.es.md) · [website](https://icleyvin.github.io/ForgottenSands/) · [download](https://github.com/iCleyvin/ForgottenSands/releases/latest)
 
-A native Android port for budget phones with a Mali GPU and Vulkan 1.1. No emulator. Unofficial: Prince of Persia is a
-trademark of Ubisoft Entertainment, which has nothing to do with this project.
+A native Android port for budget phones with a Mali GPU and Vulkan 1.1. No emulator. It is a fork of the port by
+[retrogameworld](https://github.com/retrogameworld/ForgottenSands), which came first; if your phone does not have a Mali GPU,
+try that one first. Unofficial: Prince of Persia is a trademark of Ubisoft Entertainment, which has nothing to do with this project.
 
 **You need your own Xbox 360 disc.** Nothing of the game is in this repository: no data, no executable, no translated code.
 The app carries the game's program translated for phones; without the files of your disc it does nothing.
