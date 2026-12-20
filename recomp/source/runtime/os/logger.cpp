@@ -10,11 +10,24 @@ static std::mutex g_logMutex;
 static FILE* g_logFile = nullptr;
 static const auto g_logStart = std::chrono::steady_clock::now();
 
+// The run before this one is kept as <name>.previous.log: a player who opens the game again after it closed by itself
+// still has the log of the run that closed.
+static void KeepPreviousLog(const std::filesystem::path& logFile)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(logFile, ec) || std::filesystem::file_size(logFile, ec) == 0)
+        return;
+    std::filesystem::path previous = logFile;
+    previous.replace_extension(".previous" + logFile.extension().string());
+    std::filesystem::rename(logFile, previous, ec);
+}
+
 void os::logger::Init(const std::filesystem::path& logFile)
 {
     std::lock_guard lock(g_logMutex);
     if (!logFile.empty() && g_logFile == nullptr)
     {
+        KeepPreviousLog(logFile);
 #ifdef _WIN32
         g_logFile = _wfopen(logFile.c_str(), L"w");
 #else

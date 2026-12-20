@@ -291,7 +291,7 @@ int main(int argc, char* argv[])
         LOGN_ERROR("Could not create the Vulkan device; the game cannot render.");
         // Step 38: say why on screen (was: the window closed / stayed black with no word)
         ShowMessage(true, "The game cannot start on this GPU.\n\n" + (Video::StartupError().empty() ? std::string("Vulkan device creation failed.") : Video::StartupError()) +
-            "\n\nPlease report it with the file ForgottenSandsRecomp.log (on Android: Android/data/com.fsrecomp.forgottensands/files).");
+            "\n\nPlease report it with the file ForgottenSandsRecomp.log (on Android: Android/data/dev.cleyvin.forgottensands/files).");
         return 1;
     }
 

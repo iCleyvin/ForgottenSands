@@ -8,7 +8,8 @@ body:
       value: |
         Thanks for reporting! English or Spanish, both are fine. **Please attach the log file** - without it most problems can't be tracked down.
 
-        The log is here on your device (it always holds the latest run, so grab it right after the problem happens):
+        The log is here on your device. It holds the latest run, and the run before it is kept next to it as
+        `ForgottenSandsRecomp.previous.log` (if you opened the game again after the problem, send that one):
 
         `Android/data/dev.cleyvin.forgottensands/files/ForgottenSandsRecomp.log`
 
