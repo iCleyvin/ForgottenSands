@@ -74,6 +74,7 @@ public class SetupActivity extends Activity {
             unpackMarker.delete();
         }
         final boolean haveGame = new File(gameDir, "default.xex").isFile();
+        if (haveGame) chooseFirstSettings(); // a game folder copied over USB never went through unpackNow
         // the game already running (the player came back from the home screen): go straight back to it
         if (haveGame && (GameActivity.running || getIntent().getBooleanExtra("play", false))) {
             startGame();
@@ -718,6 +719,10 @@ public class SetupActivity extends Activity {
         }).start();
     }
 
+    private void chooseFirstSettings() {
+        FirstSetup.chooseSettings(this, new File(files, "settings.toml"));
+    }
+
     /** Checks the disc image and copies its files. Returns what went wrong, in the player's language, or null. */
     private String unpackNow(Uri uri) {
         final File marker = new File(files, "unpack_incomplete");
@@ -730,7 +735,7 @@ public class SetupActivity extends Activity {
                 return getString(R.string.error_space, Formatter.formatFileSize(this, iso.size()), Formatter.formatFileSize(this, free));
             marker.createNewFile();
             iso.unpack(gameDir, this::onUnpacked);
-            FirstSetup.chooseSettings(this, new File(files, "settings.toml"));
+            chooseFirstSettings();
             marker.delete();
             return null;
         } catch (IsoUnpacker.DiscException e) {

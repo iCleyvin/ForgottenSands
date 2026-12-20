@@ -26,7 +26,11 @@ namespace Config
     inline bool ResetAchievements = false;
     inline bool AllowBackgroundInput = false; // background_input: physical pad works while the window is not focused
     inline bool KeyboardMouse = false;     // Step 13: keyboard_mouse: PC keyboard / mouse play (off: controller only, the tester's choice)
+#ifdef __ANDROID__
+    inline bool VSync = false;             // this fork: the screen never holds the game back
+#else
     inline bool VSync = true;              // FIFO present mode (false = immediate if supported)
+#endif
 #ifdef __ANDROID__
     inline int32_t FpsLimit = 0;           // this fork: never capped on Android
 #else

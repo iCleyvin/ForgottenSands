@@ -26,10 +26,11 @@ static const char* DefaultConfigText =
     "surround = false\n"
     "vibration = true\n"
     "# vsync: true = FIFO present mode (no tearing). fps_limit: frame cap (120 default, 60 = console rate, 0 = uncapped; game speed is the same at any rate)\n"
-    "vsync = true\n"
 #ifdef __ANDROID__
-    "fps_limit = 0\n" // this fork: never capped
+    "vsync = false\n" // this fork: nothing holds the frame rate back
+    "fps_limit = 0\n"
 #else
+    "vsync = true\n"
     "fps_limit = 120\n"
 #endif
     "# player_name / pet_name: text the on-screen keyboard returns for the hero / pet name. Empty = keep the game's default.\n"
@@ -475,7 +476,7 @@ void Config::Load(const std::filesystem::path& exeRoot, const std::filesystem::p
         Surround = tbl["surround"].value_or(false);
         Vibration = tbl["vibration"].value_or(true);
         ResetAchievements = tbl["reset_achievements"].value_or(false);
-        VSync = tbl["vsync"].value_or(true);
+        VSync = tbl["vsync"].value_or(VSync);
         AllowBackgroundInput = tbl["background_input"].value_or(false);
         KeyboardMouse = tbl["keyboard_mouse"].value_or(false);
         FpsLimit = int32_t(tbl["fps_limit"].value_or(int64_t(FpsLimit)));
