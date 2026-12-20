@@ -264,6 +264,56 @@ namespace
     }
 }
 
+// Which blocks the heap has given out (RtlAllocateHeap sub_8299C008, RtlReAllocateHeap sub_8299CBC8). A free of a block
+// that was freed already and not given out again, or of one the heap never gave out, would damage the heap (the crashes
+// after 22, 37 and 54 minutes): it is logged with who freed it. A second free of the same block is left out.
+// FS_NO_HEAP_TRACK=1: off.
+namespace
+{
+    std::mutex g_liveMutex;
+    std::unordered_set<uint32_t> g_live, g_dead; // given out now; freed and not given out again
+
+    bool HeapTracking() { static const bool s_on = getenv("FS_NO_HEAP_TRACK") == nullptr; return s_on; }
+
+    void NoteGivenOut(uint32_t address)
+    {
+        if (address == 0 || !HeapTracking())
+            return;
+        std::lock_guard lock(g_liveMutex);
+        g_live.insert(address);
+        g_dead.erase(address);
+    }
+
+    enum class FreeKind { Known, Twice, Unknown };
+
+    FreeKind NoteFreed(uint32_t address)
+    {
+        if (!HeapTracking())
+            return FreeKind::Known;
+        std::lock_guard lock(g_liveMutex);
+        if (g_live.erase(address) != 0)
+        {
+            g_dead.insert(address);
+            return FreeKind::Known;
+        }
+        return g_dead.count(address) != 0 ? FreeKind::Twice : FreeKind::Unknown;
+    }
+}
+
+PPC_FUNC_IMPL(__imp__sub_8299C008);
+PPC_FUNC(sub_8299C008)
+{
+    __imp__sub_8299C008(ctx, base);
+    NoteGivenOut(ctx.r3.u32);
+}
+
+PPC_FUNC_IMPL(__imp__sub_8299CBC8);
+PPC_FUNC(sub_8299CBC8)
+{
+    __imp__sub_8299CBC8(ctx, base);
+    NoteGivenOut(ctx.r3.u32);
+}
+
 PPC_FUNC_IMPL(__imp__sub_8299C8D0);
 PPC_FUNC(sub_8299C8D0)
 {
@@ -282,6 +332,24 @@ PPC_FUNC(sub_8299C8D0)
             ctx.r3.u64 = 1;
             return;
         }
+    }
+    switch (NoteFreed(address))
+    {
+    case FreeKind::Twice:
+        LogBadFree("it was freed before and not given out again", heap, address, base);
+        ctx.r3.u64 = 1;
+        return;
+    case FreeKind::Unknown:
+        {
+            static std::atomic<int> s_n{0};
+            const int n = s_n++;
+            if (n < 60 || (n & 255) == 0)
+                LOGFN_WARNING("[heap] free of 0x{:08X} (heap 0x{:08X}), a block the heap did not give out ({} so far): header {} |{}", address, heap, n + 1,
+                    HexBytes(base + address - HEAP_HEADER, HEAP_HEADER), ::CurrentGuestCallChain(10));
+        }
+        break;
+    case FreeKind::Known:
+        break;
     }
     const uint8_t* header = base + address - HEAP_HEADER;
     if ((header[5] & 0x08) != 0 && !IsBigBlock(address, base))
@@ -305,7 +373,8 @@ PPC_FUNC(sub_8299C8D0)
         const uint32_t back = (uint32_t(next[2]) << 8 | next[3]) * 16;
         static std::atomic<int> s_n{0};
         if (back != size && s_n++ < 40)
-            LOGFN_WARNING("[heap] the header behind block 0x{:08X} ({} bytes) is damaged: {} | end of the block {}", address, size - HEAP_HEADER, HexBytes(next, 32), HexBytes(next - 32, 32));
+            LOGFN_WARNING("[heap] the header behind block 0x{:08X} ({} bytes) is damaged: {} | end of the block {} |{}", address, size - HEAP_HEADER, HexBytes(next, 32), HexBytes(next - 32, 32),
+                ::CurrentGuestCallChain(10));
     }
     std::vector<FreedBlock> leaving;
     {
@@ -323,14 +392,27 @@ PPC_FUNC(sub_8299C8D0)
             q.bytes -= q.blocks.front().size;
             q.blocks.pop_front();
             if (++g_freedReleased == 1000 || g_freedReleased % 50000 == 0)
-                LOGFN("[heap] {} blocks given back so far, {} of them no longer the last one; {} heaps", g_freedReleased, g_freedLastMoved, g_freed.size());
+            {
+                size_t live, dead;
+                { std::lock_guard liveLock(g_liveMutex); live = g_live.size(); dead = g_dead.size(); }
+                LOGFN("[heap] {} blocks given back so far, {} of them no longer the last one; {} heaps; {} blocks given out now, {} freed", g_freedReleased,
+                    g_freedLastMoved, g_freed.size(), live, dead);
+            }
         }
     }
+    // FS_TEST_HEAP_TWICE=n: every nth block is freed a second time on purpose, to test the check above.
+    static const int s_twice = getenv("FS_TEST_HEAP_TWICE") ? atoi(getenv("FS_TEST_HEAP_TWICE")) : 0;
+    static std::atomic<int> s_frees{0};
     for (const FreedBlock& b : leaving)
     {
         CheckFreedBlock(b, base);
         ctx.r3.u64 = b.heap; ctx.r4.u64 = b.flags; ctx.r5.u64 = b.address;
         __imp__sub_8299C8D0(ctx, base);
+        if (s_twice != 0 && ++s_frees % s_twice == 0)
+        {
+            ctx.r3.u64 = b.heap; ctx.r4.u64 = b.flags; ctx.r5.u64 = b.address;
+            sub_8299C8D0(ctx, base);
+        }
     }
     ctx.r3.u64 = 1;
 }
