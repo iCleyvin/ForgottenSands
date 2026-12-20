@@ -41,7 +41,7 @@ body:
     attributes:
       label: App version / Versión de la app
       description: In the phone's settings, under Apps, Forgotten Sands Mali. / En los ajustes del teléfono, en Aplicaciones, Forgotten Sands Mali.
-      placeholder: "1.4.8-mali.7"
+      placeholder: "1.4.8-mali.8"
     validations:
       required: true
 
