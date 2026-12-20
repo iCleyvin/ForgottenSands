@@ -12,6 +12,8 @@ import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ImageView;
@@ -85,6 +87,17 @@ public class GameActivity extends SDLActivity {
         addTouchPad(dir);
         if (touchPad != null && MeterView.LINE.equals(meter)) touchPad.leaveFreeAtTheTop(MeterLine.heightIn(this));
         startAchievementToasts();
+        followScreen();
+    }
+
+    /** The game stands still while another app is in front, when there is no screen to draw on. */
+    private static void followScreen() {
+        if (mSurface == null) return;
+        mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(SurfaceHolder holder) { }
+            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { nativeScreenReady(holder.getSurface()); }
+            @Override public void surfaceDestroyed(SurfaceHolder holder) { nativeScreenLost(); }
+        });
     }
 
     private static String meterDesign(File dir) {
@@ -187,6 +200,8 @@ public class GameActivity extends SDLActivity {
     private static native String nativePollAchievement(); // Step 38f: next new unlock or null
 
     private static native float[] nativeReading();
+    private static native void nativeScreenReady(Surface surface);
+    private static native void nativeScreenLost();
     private static native String nativeGpuDriver(); // Step 38d: "system" or the custom driver's name
 
     // Step 37 (the tester: "add support for touch screen controls ... test this build on my galaxy s26"): the on-screen pad.

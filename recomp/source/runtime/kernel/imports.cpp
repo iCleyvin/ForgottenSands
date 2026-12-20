@@ -13,6 +13,7 @@
 #include "xdm.h"
 #include "guest_printf.h"
 #include <user/config.h>
+#include <os/android_screen.h>
 #include <os/logger.h>
 #include <os/perf.h>
 
@@ -976,8 +977,13 @@ uint64_t KeQueryPerformanceFrequency()
 extern "C" uint64_t PPCQueryTimeBase() // C linkage: declared at block scope inside the extern "C" recompiled functions
 {
     static const uint64_t s_hostFrequency = SDL_GetPerformanceFrequency();
-    static const uint64_t s_hostStart = SDL_GetPerformanceCounter();
-    const uint64_t ticks = SDL_GetPerformanceCounter() - s_hostStart;
+#ifdef __ANDROID__
+    const auto now = Screen::GameTicks;
+#else
+    const auto now = SDL_GetPerformanceCounter;
+#endif
+    static const uint64_t s_hostStart = now();
+    const uint64_t ticks = now() - s_hostStart;
     return (ticks / s_hostFrequency) * GUEST_TIMEBASE_FREQUENCY + ((ticks % s_hostFrequency) * GUEST_TIMEBASE_FREQUENCY) / s_hostFrequency;
 }
 

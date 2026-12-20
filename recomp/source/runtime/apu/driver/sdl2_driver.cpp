@@ -165,6 +165,28 @@ static double g_statCallbackMs = 0.0, g_statCallbackMaxMs = 0.0; // sound thread
 static uint32_t g_statCallbacks = 0;
 static volatile bool g_audioThreadShouldExit;
 
+// How long Android's pause (another app in front) held the sound device: SDL keeps the device's lock meanwhile, and whoever
+// asks for it waits. That time is not sound the device missed. Sound thread only.
+static std::chrono::steady_clock::duration g_deviceHeld{};
+template <typename Function> static auto WithDevice(Function&& function)
+{
+    struct Timer
+    {
+        std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        ~Timer()
+        {
+            const auto held = std::chrono::steady_clock::now() - start;
+            if (held > std::chrono::milliseconds(100)) // otherwise the lock is free within a few ms
+                g_deviceHeld += held;
+        }
+    } timer;
+    return function();
+}
+static uint32_t QueuedAudioSize()
+{
+    return WithDevice([] { return SDL_GetQueuedAudioSize(g_audioDevice); });
+}
+
 static void AudioThread()
 {
     using namespace std::chrono_literals;
@@ -206,7 +228,18 @@ static void AudioThread()
     auto expectedWake = std::chrono::steady_clock::time_point{};
     while (!g_audioThreadShouldExit)
     {
-        uint32_t queuedAudioSize = SDL_GetQueuedAudioSize(g_audioDevice);
+        uint32_t queuedAudioSize = QueuedAudioSize();
+#ifdef __ANDROID__
+        if (const auto held = std::exchange(g_deviceHeld, {}); held.count() > 0)
+        {
+            LOGFN("[audio] paused for {:.1f} s", std::chrono::duration<double>(held).count());
+            if (clockStart != std::chrono::steady_clock::time_point{})
+                clockStart += held;
+            expectedWake = {};
+            adaptWindow = std::chrono::steady_clock::now();
+            adaptShort = SDL_FS_QueueShortfalls;
+        }
+#endif
         if (g_clientCallback)
         {
             if (expectedWake != std::chrono::steady_clock::time_point{})
@@ -345,8 +378,8 @@ static void AudioThread()
                 framesSkipped++;
                 continue; // missed by the device: mixed, not played
             }
-            OutputFrame(g_mixFrame.data());
-            queuedAudioSize = SDL_GetQueuedAudioSize(g_audioDevice);
+            WithDevice([] { OutputFrame(g_mixFrame.data()); });
+            queuedAudioSize = QueuedAudioSize();
         }
         // FS_AUDIO_TRACE=1 (diag, Android): every 2 s, how the sound thread's wake-ups went
 #ifdef __ANDROID__

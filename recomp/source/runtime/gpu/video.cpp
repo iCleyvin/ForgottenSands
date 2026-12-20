@@ -33,6 +33,7 @@
 #include <user/config.h>
 #include <user/paths.h>
 #include <hid/hid.h> // Step 37: FS_TEST_INPUT_MARKER
+#include <os/android_screen.h>
 #include <os/logger.h>
 #include <ddspp.h>
 #include <xxHashMap.h>
@@ -3096,6 +3097,7 @@ namespace Meter
     static std::unique_ptr<RenderQueryPool> s_pools[NUM_FRAMES];
     static bool s_written[NUM_FRAMES];
     static double s_gpuMs = 0;
+    static bool s_restart = false;
 
     static bool GpuOn()
     {
@@ -3127,6 +3129,12 @@ namespace Meter
         s_written[g_frame] = true;
     }
 
+    // The time since the last frame is not the game's (it stood still).
+    static void Restart()
+    {
+        s_restart = true;
+    }
+
     static void FramePresented()
     {
 #ifdef __ANDROID__
@@ -3136,6 +3144,13 @@ namespace Meter
         static uint32_t s_frames = 0;
         static double s_worstMs = 0;
         const auto now = Clock::now();
+        if (std::exchange(s_restart, false))
+        {
+            s_start = s_last = now;
+            s_frames = 0;
+            s_worstMs = s_gpuMs = 0;
+            return;
+        }
         const auto msSince = [now](Clock::time_point then) { return std::chrono::duration<double, std::milli>(now - then).count(); };
         s_frames++;
         s_worstMs = std::max(s_worstMs, msSince(s_last));
@@ -3796,6 +3811,58 @@ static void DrawAchievementToast(const RenderFramebuffer* framebuffer, uint32_t 
 }
 #endif
 
+static void CreateSwapChain()
+{
+    // FS_SWAP_IMAGES / FS_FRAME_LATENCY: test switches (input lag, Step 37)
+    static const uint32_t s_swapImages = getenv("FS_SWAP_IMAGES") ? uint32_t(std::clamp(atoi(getenv("FS_SWAP_IMAGES")), 2, 4)) : 3u;
+    static const uint32_t s_frameLatency = getenv("FS_FRAME_LATENCY") ? uint32_t(std::clamp(atoi(getenv("FS_FRAME_LATENCY")), 1, 3)) : 2u;
+    g_swapChain = g_queue->createSwapChain(g_renderWindow, s_swapImages, SWAPCHAIN_FORMAT, s_frameLatency);
+    LOGFN("[gpu] swap chain created for window {} -> {} ({}x{})", (const void*)(uintptr_t)&g_renderWindow, (const void*)g_swapChain.get(), g_swapChain ? g_swapChain->getWidth() : 0, g_swapChain ? g_swapChain->getHeight() : 0);
+#ifdef __ANDROID__
+    LOGFN("[gpu] android native window {}", (const void*)g_renderWindow);
+#endif
+    if (g_swapChain)
+    {
+        // Step 35: vsync follows the settings (vsync = ...) or FS_VSYNC=0/1 (run_native.bat).
+        bool vsync = Config::VSync;
+        if (const char* e = getenv("FS_VSYNC"); e && *e) vsync = *e != '0';
+        g_swapChain->setVsyncEnabled(vsync);
+        LOGFN("[gpu] vsync {}, frame cap {}", vsync ? "on" : "off", FrameCapFps() > 0 ? fmt::format("{} fps", FrameCapFps()) : std::string("off"));
+#ifdef __ANDROID__
+        if (vsync)
+            SetSurfaceFrameRate(g_renderWindow, FrameCapFps());
+#endif
+    }
+    else
+        LOGFN_WARNING("Swap chain creation failed; frames will not be shown");
+}
+
+// Nothing the GPU still has to do uses the swap chain's pictures after this.
+static void ReleaseSwapChainPictures()
+{
+    for (size_t i = 0; i < NUM_FRAMES; i++)
+    {
+        if (g_commandListSubmitted[i])
+        {
+            g_queue->waitForCommandFence(g_commandFences[i].get());
+            g_commandListSubmitted[i] = false;
+        }
+    }
+    g_swapChainFramebuffers.clear();
+}
+
+#ifdef __ANDROID__
+// The player went to another app: the game stands still until they come back, and goes on with the new screen.
+static void ChangeScreen()
+{
+    ReleaseSwapChainPictures();
+    g_swapChain.reset();
+    g_renderWindow = Screen::WaitForNew();
+    CreateSwapChain();
+    Meter::Restart();
+}
+#endif
+
 static void PresentDescriptor(const RenderTexture* source, uint32_t descriptorIndex, uint32_t width, uint32_t height)
 {
 #ifdef __ANDROID__
@@ -3916,17 +3983,13 @@ static void PresentDescriptor(const RenderTexture* source, uint32_t descriptorIn
     if (g_swapChain != nullptr)
     {
         WaitForPendingPresent();
+#ifdef __ANDROID__
+        if (Screen::Lost())
+            ChangeScreen();
+#endif
         if (g_swapChain->needsResize())
         {
-            for (size_t i = 0; i < NUM_FRAMES; i++)
-            {
-                if (g_commandListSubmitted[i])
-                {
-                    g_queue->waitForCommandFence(g_commandFences[i].get());
-                    g_commandListSubmitted[i] = false;
-                }
-            }
-            g_swapChainFramebuffers.clear();
+            ReleaseSwapChainPictures();
             g_swapChain->resize();
             LOGFN("[gpu] swap chain resized to {}x{}", g_swapChain->getWidth(), g_swapChain->getHeight());
 #ifdef __ANDROID__
@@ -4301,28 +4364,7 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
         g_renderSemaphores[i] = g_device->createCommandSemaphore();
     }
 
-    // FS_SWAP_IMAGES / FS_FRAME_LATENCY: test switches (input lag, Step 37)
-    static const uint32_t s_swapImages = getenv("FS_SWAP_IMAGES") ? uint32_t(std::clamp(atoi(getenv("FS_SWAP_IMAGES")), 2, 4)) : 3u;
-    static const uint32_t s_frameLatency = getenv("FS_FRAME_LATENCY") ? uint32_t(std::clamp(atoi(getenv("FS_FRAME_LATENCY")), 1, 3)) : 2u;
-    g_swapChain = g_queue->createSwapChain(g_renderWindow, s_swapImages, SWAPCHAIN_FORMAT, s_frameLatency);
-    LOGFN("[gpu] swap chain created for window {} -> {} ({}x{})", (const void*)(uintptr_t)&g_renderWindow, (const void*)g_swapChain.get(), g_swapChain ? g_swapChain->getWidth() : 0, g_swapChain ? g_swapChain->getHeight() : 0);
-#ifdef __ANDROID__
-    LOGFN("[gpu] android native window {}", (const void*)g_renderWindow);
-#endif
-    if (g_swapChain)
-    {
-        // Step 35: vsync follows the settings (vsync = ...) or FS_VSYNC=0/1 (run_native.bat).
-        bool vsync = Config::VSync;
-        if (const char* e = getenv("FS_VSYNC"); e && *e) vsync = *e != '0';
-        g_swapChain->setVsyncEnabled(vsync);
-        LOGFN("[gpu] vsync {}, frame cap {}", vsync ? "on" : "off", FrameCapFps() > 0 ? fmt::format("{} fps", FrameCapFps()) : std::string("off"));
-#ifdef __ANDROID__
-        if (vsync)
-            SetSurfaceFrameRate(g_renderWindow, FrameCapFps());
-#endif
-    }
-    else
-        LOGFN_WARNING("Swap chain creation failed; frames will not be shown");
+    CreateSwapChain();
 
     // Bindless texture heap (one set, read as 2D/3D/Cube) + sampler heap. At most 4 sets: the limit of Mali GPUs.
     RenderPipelineLayoutBuilder layoutBuilder;
