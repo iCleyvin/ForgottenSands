@@ -2,7 +2,7 @@
 
 <img src="recomp/source/android/app/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="Icono de la app">
 
-[English](README.md) · [página web](https://icleyvin.github.io/ForgottenSands/es/) · [descarga](https://github.com/iCleyvin/ForgottenSands/releases/latest)
+[English](README.md) · **Español** · [página web](https://icleyvin.github.io/ForgottenSands/es/) · [descarga](https://github.com/iCleyvin/ForgottenSands/releases/latest)
 
 Un port nativo de Android para móviles modestos con GPU Mali y Vulkan 1.1. Sin emulador. No es oficial: Prince of Persia
 es una marca de Ubisoft Entertainment, que no tiene relación con este proyecto.
@@ -12,6 +12,15 @@ La app lleva el programa del juego traducido para móviles; sin los archivos de 
 
 Teléfono de pruebas: Tecno Pova 5 (Helio G99, Mali-G57 MC2, 8 GB, Android 14), con la imagen enviada a un GamePad de
 Wii U a 854x480.
+
+## Hecho para móviles modestos
+
+Lo afinamos en un móvil de gama baja, no en uno caro: un Helio G99 con una Mali-G57 de dos núcleos. La escena más pesada
+que conocemos pasó de unos 15 a 27 fps **con todos los efectos puestos**. Lo logramos quitando trabajo inútil, y
+más abajo están los cambios de velocidad con los fps que dio cada uno en ese móvil.
+
+**¿Tienes un móvil con Mali? Pruébalo y [cuéntanos cómo te va](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), bien o mal.** Solo lo hemos
+probado en un teléfono, así que cada informe ayuda.
 
 ## Instalar
 
@@ -71,15 +80,6 @@ Almacenamiento interno/Android/data/dev.cleyvin.forgottensands/files/game
 
 Algunos teléfonos no dejan entrar en `Android/data`, ni siquiera con cable. El archivo único sirve en todos.
 </details>
-
-## Hecho para móviles modestos
-
-Lo afinamos en un móvil de gama baja, no en uno caro: un Helio G99 con una Mali-G57 de dos núcleos. La escena más pesada
-que conocemos pasó de unos 15 a 27 fps **con todos los efectos puestos**. Lo logramos quitando trabajo inútil, y
-más abajo están los cambios de velocidad con los fps que dio cada uno en ese móvil.
-
-**¿Tienes un móvil con Mali? Pruébalo y [cuéntanos cómo te va](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), bien o mal.** Solo lo hemos
-probado en un teléfono, así que cada informe ayuda.
 
 ## Estado
 

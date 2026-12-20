@@ -2,7 +2,7 @@
 
 <img src="recomp/source/android/app/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="App icon">
 
-[Español](README.es.md) · [website](https://icleyvin.github.io/ForgottenSands/) · [download](https://github.com/iCleyvin/ForgottenSands/releases/latest)
+**English** · [Español](README.es.md) · [website](https://icleyvin.github.io/ForgottenSands/) · [download](https://github.com/iCleyvin/ForgottenSands/releases/latest)
 
 A native Android port for budget phones with a Mali GPU and Vulkan 1.1. No emulator. Unofficial: Prince of Persia is a
 trademark of Ubisoft Entertainment, which has nothing to do with this project.
@@ -11,6 +11,15 @@ trademark of Ubisoft Entertainment, which has nothing to do with this project.
 The app carries the game's program translated for phones; without the files of your disc it does nothing.
 
 Test device: Tecno Pova 5 (Helio G99, Mali-G57 MC2, 8 GB, Android 14), streamed to a Wii U GamePad at 854x480.
+
+## Made for budget phones
+
+We tune this on a budget phone, not on a flagship: a Helio G99 with a two-core Mali-G57. The heaviest scene we know went
+from about 15 to 27 fps **with every effect left on**. We got there by removing wasted work, and the
+speed changes are listed below with the fps each one gave on that phone.
+
+**Have a Mali phone? Try it and [tell us how it runs](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), good or bad.** We have only tested one
+phone, so every report helps.
 
 ## Install
 
@@ -70,15 +79,6 @@ Internal storage/Android/data/dev.cleyvin.forgottensands/files/game
 
 Some phones do not let you into `Android/data`, not even by cable. The single file works on all of them.
 </details>
-
-## Made for budget phones
-
-We tune this on a budget phone, not on a flagship: a Helio G99 with a two-core Mali-G57. The heaviest scene we know went
-from about 15 to 27 fps **with every effect left on**. We got there by removing wasted work, and the
-speed changes are listed below with the fps each one gave on that phone.
-
-**Have a Mali phone? Try it and [tell us how it runs](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), good or bad.** We have only tested one
-phone, so every report helps.
 
 ## Status
 
