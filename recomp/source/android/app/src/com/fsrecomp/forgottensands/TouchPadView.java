@@ -97,7 +97,7 @@ public final class TouchPadView extends View {
         camInvX = "horizontal".equals(cameraInvert) || "both".equals(cameraInvert) ? -1f : 1f;
         camInvY = "vertical".equals(cameraInvert) || "both".equals(cameraInvert) ? -1f : 1f;
         auto = !"on".equals(mode);
-        final boolean ps = "playstation".equals(style), xbox = "xbox".equals(style);
+        final boolean ps = "playstation".equals(style), xbox = "xbox".equals(style) || "auto".equals(style);
         final String sA = xbox ? "A" : ps ? "✕" : "B";   // bottom (game A)
         final String sB = xbox ? "B" : ps ? "○" : "A";   // right (game B)
         final String sX = xbox ? "X" : ps ? "□" : "Y";   // left (game X)
@@ -114,6 +114,12 @@ public final class TouchPadView extends View {
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.DEFAULT_BOLD);
         shown = !auto || !GameActivity.hasGamepad();
+    }
+
+    /** Presses START for a moment, as a finger would. */
+    static void pressStart(View view) {
+        nativeTouchPad(START, 0, 0, 0, 0);
+        view.postDelayed(() -> nativeTouchPad(0, 0, 0, 0, 0), 120);
     }
 
     /** A controller button or stick was used: in auto mode the pad hides until the screen is touched again. */

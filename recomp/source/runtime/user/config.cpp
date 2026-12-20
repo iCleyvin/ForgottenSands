@@ -168,7 +168,12 @@ Config::ButtonStyle Config::EffectiveButtonStyle()
         return s_chosen;
     // Step 39b: follows the pad last used (an Xbox / XInput pad -> Xbox pictures; DualShock / DualSense and
     // anything else -> PlayStation pictures, as before).
+#ifdef __ANDROID__
+    // Phones: the touch pad and nearly every Bluetooth or USB controller carry the Xbox letters.
+    const ButtonStyle style = hid::g_inputDeviceController == hid::EInputDevice::PlayStation ? ButtonStyle::PlayStation : ButtonStyle::Xbox;
+#else
     const ButtonStyle style = hid::g_inputDeviceController == hid::EInputDevice::Xbox ? ButtonStyle::Xbox : ButtonStyle::PlayStation;
+#endif
     static std::atomic<int> s_last{-1};
     if (s_last.exchange(int(style)) != int(style))
         LOGFN("[input] button pictures (auto): {}", ButtonStyleText(style));
@@ -478,6 +483,7 @@ void Config::Load(const std::filesystem::path& exeRoot, const std::filesystem::p
         PetName = tbl["pet_name"].value_or(std::string());
         AudioDump = tbl["audio_dump"].value_or(std::string());
 
+        FillScreen = tbl["fill_screen"].value_or(true);
         ResolutionScaleX = float(tbl["resolution_scale_x"].value_or(1.5));
         ResolutionScaleY = float(tbl["resolution_scale_y"].value_or(1.5));
         ResolutionScaleX = std::clamp(ResolutionScaleX, 0.5f, 4.0f);

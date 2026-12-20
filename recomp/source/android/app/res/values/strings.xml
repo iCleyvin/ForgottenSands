@@ -14,11 +14,8 @@
     <string name="settings_help">%1$s or left / right changes a setting. Saved right away, used when the game starts.</string>
     <string name="cross">Cross</string>
     <string name="resolution">Resolution</string>
-    <string name="resolution_auto">Automatic, up to 1600x900</string>
-    <string name="resolution_screen">Screen size, %1$s (sharpest, heaviest)</string>
-    <string name="resolution_screen_small">Screen size, %1$s (fastest)</string>
-    <string name="resolution_console">1280x720, like the console</string>
-    <string name="resolution_light">%1$s (fastest, for budget phones)</string>
+    <string name="resolution_auto">Automatic, up to 900 lines</string>
+    <string name="resolution_light">%1$s (the smoothest, for budget phones)</string>
     <string name="game_language">Language of the game</string>
     <string name="frame_rate">Frame rate</string>
     <string name="fps_60">60 fps (console rate)</string>
@@ -85,4 +82,9 @@
     <string name="error_other_game">It is a disc of another game, or another release of this one. This app only works with the exact release it was made from.</string>
     <string name="error_space">Not enough space: the game takes %1$s and %2$s are free. Free some space and try again.</string>
     <string name="error_other">The game could not be set up: %1$s</string>
+    <string name="resolution_native">%1$s, your screen\'s own (the sharpest, for powerful phones)</string>
+    <string name="picture_shape">Picture</string>
+    <string name="picture_fills">Fills the screen</string>
+    <string name="picture_original">16:9, as on the console</string>
+    <string name="buttons_auto">To match your controller</string>
 </resources>

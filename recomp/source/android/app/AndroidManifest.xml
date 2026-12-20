@@ -2,8 +2,8 @@
 <!-- Step 37: Forgotten Sands Recompiled for Android (SDL activity around libmain.so). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.cleyvin.forgottensands"
-    android:versionCode="2"
-    android:versionName="1.4.8-mali.2">
+    android:versionCode="3"
+    android:versionName="1.4.8-mali.3">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
@@ -26,6 +26,7 @@
             android:label="Forgotten Sands Mali"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|uiMode"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -37,7 +38,7 @@
             android:alwaysRetainTaskState="true"
             android:launchMode="singleInstance"
             android:screenOrientation="sensorLandscape"
-            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:configChanges="density|fontScale|touchscreen|layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:preferMinimalPostProcessing="true"
             android:exported="false">
         </activity>

@@ -21,6 +21,7 @@
 #include <stdafx.h>
 #include <os/process.h>
 #include "video.h"
+#include <gpu/wide_picture.h>
 #include "bc_unpack.h"
 #include "shader_translator.h"
 #include <plume_render_interface.h>
@@ -3865,6 +3866,10 @@ static void PresentDescriptor(const RenderTexture* source, uint32_t descriptorIn
             g_swapChainFramebuffers.clear();
             g_swapChain->resize();
             LOGFN("[gpu] swap chain resized to {}x{}", g_swapChain->getWidth(), g_swapChain->getHeight());
+#ifdef __ANDROID__
+            if (Config::FillScreen) // the space the game really got: less than the screen next to another app
+                WidePicture::SetFactor(WidePicture::FactorFor(g_swapChain->getWidth(), g_swapChain->getHeight()));
+#endif
         }
 
         PhaseTimer pt(PH_ACQUIRE);
@@ -3893,7 +3898,7 @@ static void PresentDescriptor(const RenderTexture* source, uint32_t descriptorIn
             // Step 37u (Galaxy S26, 2340x1080 screen): the game's 16:9 picture was stretched over the whole (wider)
             // surface. Keep 16:9, centred, black bars on the sides (or top/bottom on a narrower screen). The Odin's
             // 1920x1080 screen is 16:9 and is unchanged. FS_STRETCH=1: the old full-surface stretch.
-            if (static const bool s_stretch = getenv("FS_STRETCH") != nullptr; !s_stretch)
+            if (static const bool s_stretch = getenv("FS_STRETCH") != nullptr; !s_stretch && !WidePicture::FillsScreen())
             {
                 const uint32_t fitW = outH * 16 / 9, fitH = outW * 9 / 16;
                 if (fitW + 1 < outW) { outX = int32_t(outW - fitW) / 2; outW = fitW; }
@@ -4129,9 +4134,10 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
             if (const char* r = getenv("FS_RESOLUTION"); r && *r)
                 Config::SetResolution(r);
             if (Config::Resolution == Config::ResolutionMode::Fixed)
-                both = std::clamp(float(Config::RenderHeight) / 720.0f, 0.5f, 4.0f), set = true; // Pova fork: below 720 lines too (854x480 screens)
+                // Pova fork: below 720 lines too (854x480 screens). The 16:9 picture that fits in the chosen size.
+                both = std::clamp(std::min(float(Config::RenderWidth) / 1280.0f, float(Config::RenderHeight) / 720.0f), 0.5f, 4.0f), set = true;
             else if (SDL_DisplayMode dm; Config::Window && SDL_GetDesktopDisplayMode(0, &dm) == 0 && dm.h > 0)
-                both = std::clamp(float(dm.h) / 720.0f, 1.0f, 4.0f), set = true;
+                both = std::clamp(std::min(float(dm.w) / 1280.0f, float(dm.h) / 720.0f), 1.0f, 4.0f), set = true;
 #ifdef __ANDROID__
             // Step 37 (the tester: "make it work on 60 fps"): on handhelds "auto" stops at 1600x900. At the Odin 3's 1080p
             // the GPU was 85% busy and the level dipped to 53 fps; at 1600x900 it is 65% busy and holds 60. The
@@ -4141,6 +4147,14 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
 #endif
         }
         if (set) g_resScale.x = g_resScale.y = both;
+#ifdef __ANDROID__
+        if (SDL_DisplayMode dm; Config::FillScreen && SDL_GetDesktopDisplayMode(0, &dm) == 0)
+        {
+            WidePicture::SetFactor(WidePicture::FactorFor(dm.w, dm.h));
+            g_resScale.x *= WidePicture::Factor(); // as many columns as the wider view covers on the screen
+            LOGFN("[gpu] the picture is {:.3f} times as wide as 16:9 (screen {}x{})", WidePicture::Factor(), dm.w, dm.h);
+        }
+#endif
         parse(getenv("FS_RENDER_SCALE_X"), g_resScale.x);
         parse(getenv("FS_RENDER_SCALE_Y"), g_resScale.y);
     }

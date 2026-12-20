@@ -12,10 +12,7 @@
     <string name="settings_help">%1$s o izquierda / derecha cambia un ajuste. Se guarda al momento y se usa al abrir el juego.</string>
     <string name="cross">Cruz</string>
     <string name="resolution">Resolución</string>
-    <string name="resolution_auto">Automática, hasta 1600x900</string>
-    <string name="resolution_screen">La de la pantalla, %1$s (la más nítida y pesada)</string>
-    <string name="resolution_screen_small">La de la pantalla, %1$s (la más fluida)</string>
-    <string name="resolution_console">1280x720, como en la consola</string>
+    <string name="resolution_auto">Automática, hasta 900 líneas</string>
     <string name="resolution_light">%1$s (la más fluida, para móviles modestos)</string>
     <string name="game_language">Idioma del juego</string>
     <string name="frame_rate">Fotogramas por segundo</string>
@@ -83,4 +80,9 @@
     <string name="error_other_game">Es el disco de otro juego, o de otra versión de este. La app solo funciona con la versión exacta con la que se hizo.</string>
     <string name="error_space">No hay espacio: el juego ocupa %1$s y quedan %2$s libres. Haz sitio e inténtalo otra vez.</string>
     <string name="error_other">No se pudo instalar el juego: %1$s</string>
+    <string name="resolution_native">%1$s, la de tu pantalla (la más nítida, para móviles potentes)</string>
+    <string name="picture_shape">Imagen</string>
+    <string name="picture_fills">Llena la pantalla</string>
+    <string name="picture_original">16:9, como en la consola</string>
+    <string name="buttons_auto">Los de tu mando</string>
 </resources>

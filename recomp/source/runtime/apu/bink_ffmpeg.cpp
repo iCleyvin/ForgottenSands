@@ -7,6 +7,7 @@
 // comparing a coarse luma signature with the next few FFmpeg frames, so skipped or repeated frames stay in sync.
 // FS_NO_BINK_OVERRIDE=1 turns it off.
 #include <stdafx.h>
+#include <gpu/wide_picture.h>
 #include <os/process.h>
 #include <kernel/function.h>
 #include <kernel/memory.h>
@@ -211,6 +212,8 @@ PPC_FUNC(sub_823C10D8)
     const uint32_t newSet = ~uint32_t(*reinterpret_cast<be<uint32_t>*>(base + obj + 16)) & 1; // the texture set written now
     std::filesystem::path hdPath; int64_t hdFrame = -1; bool hdChromaU = false;
     MovieCopyBody(ctx, base, hdPath, hdFrame, hdChromaU);
+    if (copying)
+        WidePicture::MovieFrameShown();
     if (copying && hdFrame >= 0 && !hdPath.empty())
     {
         auto W = [&](uint32_t off) { return uint32_t(*reinterpret_cast<be<uint32_t>*>(base + obj + off)); };

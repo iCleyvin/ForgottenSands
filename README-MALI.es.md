@@ -48,6 +48,16 @@ Los teléfonos modestos ya empiezan con ella.
 
 **El juego sale en el idioma de tu teléfono** si el disco lo trae (español, inglés, francés, alemán, italiano o neerlandés). Se cambia en **Ajustes**, **Idioma del juego**.
 
+### Jugar en el teléfono
+
+- **En la pantalla**: los botones táctiles salen solos y se esconden mientras usas un mando. El gesto de atrás de Android pausa el juego.
+- **Con un mando Bluetooth o USB**: conéctalo cuando quieras, también a mitad de partida. Los dibujos de los botones cambian con él.
+  Comprobado con los modelos de Xbox One y PlayStation 4, emulados por Bluetooth; cuéntanos qué tal el tuyo.
+- **Pantallas anchas**: la imagen llena la pantalla y enseña más escena a los lados. Los vídeos siguen en 16:9.
+  Si prefieres la imagen de la consola, con franjas, ve a **Ajustes**, **Imagen**.
+- **Resolución**: **Ajustes** ofrece la de tu pantalla y después otras más ligeras con la misma forma. La de la pantalla es la
+  más pesada: unos 10 fotogramas por segundo en nuestro Helio G99, donde 1092x480 va igual que la imagen 16:9 de la consola.
+
 **Si algo falla**, [cuéntanoslo aquí](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Desinstalar la app borra el juego y tus partidas.
 
 <details>

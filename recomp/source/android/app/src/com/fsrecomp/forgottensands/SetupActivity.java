@@ -21,6 +21,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.StatFs;
 import android.provider.DocumentsContract;
 import android.text.format.Formatter;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -34,7 +35,11 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.FileInputStream;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Step 37: the app's start screen. With the game files there (files/game/default.xex) it shows Play / Settings / Quit
@@ -44,6 +49,8 @@ import java.util.List;
  * Tests: "am start -n <pkg>/.SetupActivity --ez play true" starts the game straight away.
  */
 public class SetupActivity extends Activity {
+    /** Sizes between the screen's own and the light one, by the lines of their picture. */
+    private static final int[] LIGHTER_LINES = { 1080, 900, 720, 600 };
     private static final int PICK_ISO = 1;
     private static final int PICK_GPU_DRIVER = 2; // Step 38d
     private static final int SAND = 0xFFD8B060, PANEL = 0xFF2A2622;
@@ -265,8 +272,19 @@ public class SetupActivity extends Activity {
 
         String text() { return title + ":   " + names.get(index); }
 
-        void step(int d) {
-            index = (index + d + values.size()) % values.size();
+        void step(int d) { set((index + d + values.size()) % values.size()); }
+
+        /** A tap: two values swap, more are offered as a list. */
+        void choose() {
+            if (values.size() <= 2) { step(1); return; }
+            new AlertDialog.Builder(SetupActivity.this)
+                .setTitle(title)
+                .setSingleChoiceItems(names.toArray(new String[0]), index, (dialog, chosen) -> { set(chosen); dialog.dismiss(); })
+                .show();
+        }
+
+        private void set(int chosen) {
+            index = chosen;
             String v = values.get(index);
             settings.set(key, quoted ? "\"" + v + "\"" : v);
             button.setText(text());
@@ -286,25 +304,27 @@ public class SetupActivity extends Activity {
     // pictures name it: B on an Odin, A on an Xbox pad, Cross on a PlayStation pad.
     private String settingsHelpText() {
         String style = settings.get("button_style", "odin");
-        String name = style.equals("xbox") ? "A" : style.equals("playstation") ? getString(R.string.cross) : "B";
+        String name = style.equals("xbox") || style.equals("auto") ? "A" : style.equals("playstation") ? getString(R.string.cross) : "B";
         return getString(R.string.settings_help, name);
     }
 
-    /** What the Resolution setting offers on a screen of this size, as value and name pairs. */
+    /** What the Resolution setting offers, as value and name pairs: every size the phone's screen has, then lighter ones. */
     private String[] resolutions(int width, int height) {
-        List<String> pairs = new ArrayList<>();
-        pairs.add("auto");
-        pairs.add(getString(R.string.resolution_auto));
-        String screen = width + "x" + height, light = FirstSetup.lightResolution(width, height);
-        boolean small = screen.equals(light);
-        pairs.add(screen);
-        pairs.add(getString(small ? R.string.resolution_screen_small : R.string.resolution_screen, screen));
-        pairs.add("1280x720");
-        pairs.add(getString(R.string.resolution_console));
-        if (!small) {
-            pairs.add(light);
-            pairs.add(getString(R.string.resolution_light, light));
+        Map<String, String> sizes = new LinkedHashMap<>();
+        sizes.put("auto", getString(R.string.resolution_auto));
+        String light = FirstSetup.lightResolution(width, height);
+        TreeMap<Integer, String> screen = new TreeMap<>(Collections.reverseOrder());
+        screen.put(width * height, width + "x" + height);
+        for (Display.Mode mode : getWindowManager().getDefaultDisplay().getSupportedModes()) {
+            int w = Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()), h = Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight());
+            screen.put(w * h, w + "x" + h);
         }
+        for (String size : screen.values()) sizes.put(size, getString(R.string.resolution_native, size));
+        for (int lines : LIGHTER_LINES)
+            if (lines < height) sizes.put(FirstSetup.sizeWithLines(lines, width, height), FirstSetup.sizeWithLines(lines, width, height));
+        sizes.put(light, getString(R.string.resolution_light, light));
+        List<String> pairs = new ArrayList<>();
+        for (Map.Entry<String, String> size : sizes.entrySet()) { pairs.add(size.getKey()); pairs.add(size.getValue()); }
         return pairs.toArray(new String[0]);
     }
 
@@ -318,6 +338,9 @@ public class SetupActivity extends Activity {
         Option[] options = {
             new Option("language", getString(R.string.game_language), false, FirstSetup.ENGLISH, FirstSetup.LANGUAGES),
             new Option("resolution", getString(R.string.resolution), true, "auto", resolutions(sw, sh)),
+            new Option("fill_screen", getString(R.string.picture_shape), false, "true",
+                "true", getString(R.string.picture_fills),
+                "false", getString(R.string.picture_original)),
             new Option("fps_limit", getString(R.string.frame_rate), false, "0",
                 "60", getString(R.string.fps_60),
                 "30", getString(R.string.fps_30),
@@ -328,6 +351,7 @@ public class SetupActivity extends Activity {
                 "fxaa", getString(R.string.fast_option),
                 "off", getString(R.string.off)),
             new Option("button_style", getString(R.string.button_pictures), true, "odin",
+                "auto", getString(R.string.buttons_auto),
                 "odin", getString(R.string.buttons_odin),
                 "xbox", getString(R.string.buttons_xbox),
                 "playstation", getString(R.string.buttons_playstation)),
@@ -362,7 +386,7 @@ public class SetupActivity extends Activity {
         layout.addView(head);
         for (Option o : options) {
             final Option opt = o;
-            o.button = button(o.text(), v -> opt.step(1));
+            o.button = button(o.text(), v -> opt.choose());
             o.button.setTag(o);
             o.button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             addButton(layout, o.button, menuWidth());
@@ -557,6 +581,7 @@ public class SetupActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (unpacking) return; // leaving would cut the installation off
         if (inSettings) showStart();
         else finish();
     }
@@ -676,12 +701,16 @@ public class SetupActivity extends Activity {
         });
     }
 
+    private boolean unpacking;
+
     private void unpack(Uri uri) {
         showProgress();
+        unpacking = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // Step 38: the screen stays on while unpacking
         new Thread(() -> {
             final String error = unpackNow(uri);
             runOnUiThread(() -> {
+                unpacking = false;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if (error == null) showUnpacked();
                 else showUnpackError(error);

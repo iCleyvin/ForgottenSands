@@ -49,6 +49,7 @@ namespace Config
     enum class DisplayMode { Windowed, Borderless, Fullscreen };
     inline DisplayMode Display = DisplayMode::Borderless; // Step 28: borderless by default. Fullscreen = exclusive (changes the monitor mode)
     inline uint32_t FullscreenRefresh = 0;  // exclusive fullscreen refresh rate in Hz (0 = desktop rate)
+    inline bool FillScreen = true;         // Android: the world fills screens wider than 16:9 (gpu/wide_picture.cpp)
     inline uint32_t WindowWidth = 0;       // 0 = automatic (16:9, about 3/4 of the screen)
     inline uint32_t WindowHeight = 0;
     enum class AntiAliasing { Off, Fxaa, FxaaExtreme };

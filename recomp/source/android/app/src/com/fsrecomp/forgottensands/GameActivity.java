@@ -13,11 +13,13 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLControllerManager;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -72,6 +74,8 @@ public class GameActivity extends SDLActivity {
             }
         }
         super.onCreate(savedInstanceState);
+        // the picture uses the whole screen, also next to the camera hole (the on-screen pad keeps clear of it)
+        getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         running = true;
         addTouchPad(dir);
         // Settings > Show frame rate (settings.toml show_fps = true): a small counter in the top left corner, from the
@@ -203,6 +207,11 @@ public class GameActivity extends SDLActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int k = event.getKeyCode();
+        if (k == KeyEvent.KEYCODE_BACK && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())) {
+            // Android's back gesture is easy to make by accident while playing on the screen: it opens the pause menu.
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) TouchPadView.pressStart(mLayout);
+            return true;
+        }
         if (touchPad != null && event.getAction() == KeyEvent.ACTION_DOWN && fromController(event.getSource())
                 && k != KeyEvent.KEYCODE_VOLUME_UP && k != KeyEvent.KEYCODE_VOLUME_DOWN && k != KeyEvent.KEYCODE_VOLUME_MUTE)
             touchPad.controllerUsed();

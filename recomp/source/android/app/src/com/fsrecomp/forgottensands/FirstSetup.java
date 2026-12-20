@@ -25,10 +25,16 @@ final class FirstSetup {
         return i < 0 ? ENGLISH : LANGUAGES[2 * i];
     }
 
-    /** 480 lines in the screen's own shape: what a two-core Mali-G57 plays well with. */
+    /** The size in the screen's own shape whose picture has this many lines. The picture is never narrower than 16:9. */
+    static String sizeWithLines(int lines, int width, int height) {
+        if (9 * width >= 16 * height) return (Math.round((float) lines * width / height) & ~1) + "x" + lines;
+        int columns = Math.round(lines * 16 / 9f) & ~1;
+        return columns + "x" + (Math.round((float) columns * height / width) & ~1);
+    }
+
+    /** What a two-core Mali-G57 plays well with. */
     static String lightResolution(int width, int height) {
-        int lines = Math.min(height, LIGHT_LINES);
-        return (Math.round((float) lines * width / height) & ~1) + "x" + lines;
+        return sizeWithLines(Math.min(height, LIGHT_LINES), width, height);
     }
 
     /** A driver without Vulkan 1.3 means an older or budget GPU: it starts with the light resolution. */
@@ -36,7 +42,7 @@ final class FirstSetup {
         if (file.exists()) return; // the player's own choices
         GameSettings settings = new GameSettings(file);
         settings.set("language", gameLanguage(Locale.getDefault().getLanguage()));
-        settings.set("button_style", "\"xbox\"");
+        settings.set("button_style", "\"auto\"");
         if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_3)) return;
         Rect screen = activity.getWindowManager().getCurrentWindowMetrics().getBounds();
         int width = Math.max(screen.width(), screen.height()), height = Math.min(screen.width(), screen.height());

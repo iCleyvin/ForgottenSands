@@ -47,6 +47,16 @@ Budget phones start with it already.
 
 **The game starts in your phone's language** if the disc has it (English, Spanish, French, German, Italian or Dutch). Change it in **Settings**, **Language of the game**.
 
+### Playing on the phone
+
+- **On the screen**: the touch buttons appear by themselves and hide while you use a controller. Android's back gesture pauses the game.
+- **With a Bluetooth or USB controller**: connect it whenever you like, also in the middle of the game. The button pictures follow it.
+  Checked with the Xbox One and PlayStation 4 models, emulated over Bluetooth; tell us about yours.
+- **Wide screens**: the picture fills the screen and shows more of the scene at both sides. Videos keep their 16:9 shape.
+  For the console's picture, with bars, go to **Settings**, **Picture**.
+- **Resolution**: **Settings** offers your screen's own size, then lighter ones in the same shape. The screen's own is the
+  heaviest: about 10 frames per second on our Helio G99, where 1092x480 gives the same as the console's 16:9 picture.
+
 **If something fails**, [tell us here](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Uninstalling the app deletes the game and your saves.
 
 <details>
