@@ -8,6 +8,7 @@
 #include <thread>
 #include <chrono>
 #include <stdafx.h>
+#include <ankerl/unordered_dense.h>
 #include <os/logger.h>
 
 // Step 40 (GitHub Android #6, "No Upgrade Points Accumulating"): hand-written versions of guest functions that
@@ -266,12 +267,12 @@ namespace
 
 // Which blocks the heap has given out (RtlAllocateHeap sub_8299C008, RtlReAllocateHeap sub_8299CBC8). A free of a block
 // that was freed already and not given out again, or of one the heap never gave out, would damage the heap (the crashes
-// after 22, 37 and 54 minutes): it is logged with who freed it. A second free of the same block is left out.
+// after 22, 37 and 54 minutes): it is logged with who freed it and left out (a few bytes lost instead of a damaged heap).
 // FS_NO_HEAP_TRACK=1: off.
 namespace
 {
     std::mutex g_liveMutex;
-    std::unordered_set<uint32_t> g_live, g_dead; // given out now; freed and not given out again
+    ankerl::unordered_dense::map<uint32_t, bool> g_blocks; // true: given out now; false: freed and not given out again
 
     bool HeapTracking() { static const bool s_on = getenv("FS_NO_HEAP_TRACK") == nullptr; return s_on; }
 
@@ -280,8 +281,7 @@ namespace
         if (address == 0 || !HeapTracking())
             return;
         std::lock_guard lock(g_liveMutex);
-        g_live.insert(address);
-        g_dead.erase(address);
+        g_blocks[address] = true;
     }
 
     enum class FreeKind { Known, Twice, Unknown };
@@ -291,12 +291,21 @@ namespace
         if (!HeapTracking())
             return FreeKind::Known;
         std::lock_guard lock(g_liveMutex);
-        if (g_live.erase(address) != 0)
-        {
-            g_dead.insert(address);
-            return FreeKind::Known;
-        }
-        return g_dead.count(address) != 0 ? FreeKind::Twice : FreeKind::Unknown;
+        auto it = g_blocks.find(address);
+        if (it == g_blocks.end())
+            return FreeKind::Unknown;
+        if (!it->second)
+            return FreeKind::Twice;
+        it->second = false;
+        return FreeKind::Known;
+    }
+
+    std::pair<size_t, size_t> BlockCounts()
+    {
+        std::lock_guard lock(g_liveMutex);
+        size_t live = 0;
+        for (const auto& [address, given] : g_blocks) live += given;
+        return { live, g_blocks.size() - live };
     }
 }
 
@@ -344,10 +353,11 @@ PPC_FUNC(sub_8299C8D0)
             static std::atomic<int> s_n{0};
             const int n = s_n++;
             if (n < 60 || (n & 255) == 0)
-                LOGFN_WARNING("[heap] free of 0x{:08X} (heap 0x{:08X}), a block the heap did not give out ({} so far): header {} |{}", address, heap, n + 1,
+                LOGFN_WARNING("[heap] free of 0x{:08X} (heap 0x{:08X}) left out, a block the heap did not give out ({} so far): header {} |{}", address, heap, n + 1,
                     HexBytes(base + address - HEAP_HEADER, HEAP_HEADER), ::CurrentGuestCallChain(10));
         }
-        break;
+        ctx.r3.u64 = 1;
+        return;
     case FreeKind::Known:
         break;
     }
@@ -393,8 +403,7 @@ PPC_FUNC(sub_8299C8D0)
             q.blocks.pop_front();
             if (++g_freedReleased == 1000 || g_freedReleased % 50000 == 0)
             {
-                size_t live, dead;
-                { std::lock_guard liveLock(g_liveMutex); live = g_live.size(); dead = g_dead.size(); }
+                const auto [live, dead] = BlockCounts();
                 LOGFN("[heap] {} blocks given back so far, {} of them no longer the last one; {} heaps; {} blocks given out now, {} freed", g_freedReleased,
                     g_freedLastMoved, g_freed.size(), live, dead);
             }
