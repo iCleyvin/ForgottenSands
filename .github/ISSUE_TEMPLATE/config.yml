@@ -3,6 +3,3 @@ contact_links:
   - name: port.cleyvin.dev rejects my disc / port.cleyvin.dev no acepta mi disco
     url: https://github.com/iCleyvin/port-web/issues/new/choose
     about: Problems preparing the game files. / Problemas al preparar los archivos del juego.
-  - name: PC, PC Fix or Odin Winlator
-    url: https://github.com/retrogameworld/ForgottenSands/issues
-    about: This fork is only about Android on Mali. The rest belongs to the original project.

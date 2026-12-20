@@ -30,5 +30,5 @@
   "help": [
     "Testing on other Mali phones"
   ],
-  "notes": "Fork of retrogameworld's port, tuned for budget phones with a Mali GPU. On a Helio G99 the heaviest scene went from about 15 to 27 fps with every effect on, and a later save runs at 25 to 35, at 854x480. Looking for people to try it on other Mali phones and tell us how it runs. Source only, no APK. Bring your own disc. Made with AI help."
+  "notes": "Fork of retrogameworld's port, tuned for budget phones with a Mali GPU. On a Helio G99 the heaviest scene went from about 15 to 27 fps with every effect on, and a later save runs at 25 to 35, at 854x480. Looking for people to try it on other Mali phones and tell us how it runs. APK in the releases. Bring your own disc. Made with AI help."
 }

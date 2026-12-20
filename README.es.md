@@ -1,15 +1,14 @@
-# Las Arenas Olvidadas en Mali
+# Prince of Persia: Las Arenas Olvidadas, nativo en móviles Android modestos
 
 <img src="recomp/source/android/app/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="Icono de la app">
 
-[English](README-MALI.md)
+[English](README.md) · [página web](https://icleyvin.github.io/ForgottenSands/es/) · [descarga](https://github.com/iCleyvin/ForgottenSands/releases/latest)
 
-Un fork de [retrogameworld/ForgottenSands](https://github.com/retrogameworld/ForgottenSands) (versión de Android 1.4.8)
-que arranca, y se juega bien, en GPU Mali con Vulkan 1.1. Todo el trabajo duro, la recompilación y el port, es suyo; este fork solo añade
-lo que necesitaba nuestro teléfono. No es oficial ni tiene relación con Ubisoft.
+Un port nativo de Android para móviles modestos con GPU Mali y Vulkan 1.1. Sin emulador. No es oficial: Prince of Persia
+es una marca de Ubisoft Entertainment, que no tiene relación con este proyecto.
 
 **Necesitas tu propio disco de Xbox 360.** En este repositorio no hay nada del juego: ni datos, ni ejecutable, ni código traducido.
-La app, como la del proyecto original, lleva el programa del juego traducido para móviles; sin los archivos de tu disco no hace nada.
+La app lleva el programa del juego traducido para móviles; sin los archivos de tu disco no hace nada.
 
 Teléfono de pruebas: Tecno Pova 5 (Helio G99, Mali-G57 MC2, 8 GB, Android 14), con la imagen enviada a un GamePad de
 Wii U a 854x480.
@@ -141,6 +140,12 @@ Casi todas las decisiones dependen de lo que dice la GPU, nunca del nombre del t
 
 ## Compilar
 
-En Linux: [LINUX.md](recomp/source/android/linux/LINUX.md). En Windows: [BUILDING.md](recomp/BUILDING.md).
-Licencia: GPL-3.0, como el original. El icono es un personaje nuestro, modelado en Blender;
-no usa arte del juego.
+En Linux, paso a paso: [BUILDING.md](recomp/BUILDING.md) (en inglés).
+
+## Créditos y licencia
+
+Partimos del port de Android 1.4.8 de [retrogameworld/ForgottenSands](https://github.com/retrogameworld/ForgottenSands):
+la recompilación del juego y el primer port son trabajo suyo. Este repositorio contiene solo la app de Android para Mali.
+
+Licencia: [GPL-3.0](LICENSE), como el original. Otros componentes: [THIRD_PARTY.md](recomp/THIRD_PARTY.md). El icono es un
+personaje nuestro, modelado en Blender; no usa arte del juego.
