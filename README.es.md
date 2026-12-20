@@ -24,24 +24,16 @@ probado en un teléfono, así que cada informe ayuda.
 
 ## Instalar
 
-Necesitas un teléfono Android, la imagen de tu propio disco de Xbox 360 (`.iso`) y unos 15 minutos. No hace falta saber de informática.
-
-**[port.cleyvin.dev](https://port.cleyvin.dev/#forgotten-sands) te lleva de la mano**, en español o en inglés. Son estos mismos pasos:
+Necesitas un teléfono Android y la imagen de tu propio disco de Xbox 360 (`.iso`). No hace falta saber de informática.
 
 1. **Instala la app.** En el teléfono, descarga `ForgottenSands-Mali.apk` de la [última versión](https://github.com/iCleyvin/ForgottenSands/releases/latest)
    y ábrelo. Android avisa de que no viene de Play Store: toca **Ajustes**, activa **Permitir de esta fuente** y vuelve atrás.
-2. **Prepara tu copia.** Abre [port.cleyvin.dev](https://port.cleyvin.dev/#forgotten-sands) en Windows, Linux, Mac o en el mismo teléfono y carga tu
-   `.iso`. Comprueba que es el disco correcto y guarda **`ForgottenSands.iso`**. No se sube nada: todo ocurre en tu equipo.
-3. **Ponlo en el teléfono**, en esta carpeta (sáltate esto si hiciste el paso 2 en el teléfono):
-
-   ```
-   Almacenamiento interno/Download/ForgottenSands.iso
-   ```
-
-   Con el cable USB: desbloquea el teléfono, toca el aviso de USB y elige **Transferir archivos**. El teléfono aparece en
-   *Este equipo* en Windows, o en el administrador de archivos en Linux. En algunos, `Download` se llama *Descargas*.
-4. **Abre Forgotten Sands Mali**, toca **Elegir el archivo** y elige `ForgottenSands.iso`. Tarda unos minutos, solo una vez.
-   Toca **Jugar**. Ya puedes borrar `ForgottenSands.iso`.
+2. **Pasa tu `.iso` al teléfono**, a la carpeta `Download` (en algunos se llama *Descargas*). Con el cable USB: desbloquea
+   el teléfono, toca el aviso de USB y elige **Transferir archivos**. El teléfono aparece en *Este equipo* en Windows, o en el
+   administrador de archivos en Linux. Si tu copia está en un ZIP, 7z o RAR, descomprímela antes.
+3. **Abre Forgotten Sands Mali**, elige el idioma, toca **Elegir el archivo** y elige tu `.iso`. La app comprueba que es el
+   disco correcto y copia solo lo que hace falta para jugar en ese idioma. Tarda unos minutos, una sola vez.
+4. **Toca Jugar.** Ya puedes borrar el `.iso`.
 
 | Necesita | |
 |---|---|
@@ -49,12 +41,13 @@ Necesitas un teléfono Android, la imagen de tu propio disco de Xbox 360 (`.iso`
 | Procesador | De 64 bits, de 2018 en adelante aproximadamente (ARMv8.2) |
 | Gráficos | Vulkan 1.1. Hecho para Mali; otras GPU no están probadas |
 | Memoria | Probado con 8 GB. Con menos puede no alcanzar |
-| Espacio libre | 10 GB mientras se instala, 5 GB después |
+| Espacio libre | 13 GB mientras se instala, contando el `.iso`; 5 GB después |
 
 **Si va lento**, entra en **Ajustes**, **Resolución** y elige la que termina en «para móviles modestos».
 Los teléfonos modestos ya empiezan con ella.
 
-**El juego sale en el idioma de tu teléfono** si el disco lo trae (español, inglés, francés, alemán, italiano o neerlandés). Se cambia en **Ajustes**, **Idioma del juego**.
+**Idiomas**: español, inglés, francés, alemán, italiano y neerlandés. Para tener otro más, entra en **Ajustes**,
+**Añadir otro idioma**, y elige otra vez tu `.iso`.
 
 ### Jugar en el teléfono
 
@@ -67,19 +60,6 @@ Los teléfonos modestos ya empiezan con ella.
   más pesada: unos 10 fotogramas por segundo en nuestro Helio G99, donde 1092x480 va igual que la imagen 16:9 de la consola.
 
 **Si algo falla**, [cuéntanoslo aquí](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Desinstalar la app borra el juego y tus partidas.
-
-<details>
-<summary>Sin el archivo único: copiar la carpeta del juego con cable</summary>
-
-La página también puede guardar una carpeta llamada `game` (en «Otra forma de guardarlo»; hace falta Chrome, Edge u otro navegador Chromium).
-Abre la app una vez y copia la carpeta entera en:
-
-```
-Almacenamiento interno/Android/data/dev.cleyvin.forgottensands/files/game
-```
-
-Algunos teléfonos no dejan entrar en `Android/data`, ni siquiera con cable. El archivo único sirve en todos.
-</details>
 
 ## Estado
 

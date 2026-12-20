@@ -51,6 +51,8 @@ DEBUGGABLE=1 bash $L/build_apk.sh           # builds/android_apk/ForgottenSands.
 `env.sh` holds the paths; every one can be set from outside. `KEYSTORE`, `KEYSTORE_PASS` and `KEY_ALIAS` choose the
 signing key (default: this computer's Android debug key).
 
+`bash $L/test.sh` checks how the app installs from a disc image, with small made-up ones: it needs only the JDK.
+
 ## Profile-guided build (optional; 23.7 to 25.7 fps here, together with other changes)
 
 1. Configure `recomp/source/ppc_lib` and `recomp/source` in new build folders with `-DCMAKE_CXX_FLAGS="-fprofile-generate

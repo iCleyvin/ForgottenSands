@@ -64,9 +64,8 @@
     <string name="ok">Aceptar</string>
     <string name="achievement_unlocked">Logro conseguido</string>
     <string name="setup_title">Necesitas tu propia copia del juego</string>
-    <string name="setup_text">1. En una computadora o en este teléfono, abre port.cleyvin.dev y carga la imagen de tu disco de Xbox 360.\n2. Te dará ForgottenSands.iso. Ponlo en la carpeta Download (Descargas).\n3. Elígelo aquí. Solo se instala una vez.</string>
+    <string name="setup_text">1. Copia a este teléfono la imagen de tu disco de Xbox 360 (un archivo .iso).\n2. Elige el idioma. Solo se instala ese, para ocupar menos.\n3. Elige el archivo. Solo se instala una vez.</string>
     <string name="setup_choose">Elegir el archivo</string>
-    <string name="setup_help">Abrir port.cleyvin.dev</string>
     <string name="no_file_picker">Este teléfono no tiene una app para elegir archivos.</string>
     <string name="checking">Comprobando tu copia…</string>
     <string name="unpacking">Instalando el juego: %1$d %%\nDeja esta pantalla abierta.</string>
@@ -74,7 +73,7 @@
     <string name="setup_done_text">Ya puedes borrar la imagen del disco que elegiste: el juego no la necesita más.</string>
     <string name="setup_failed">Este archivo no sirve</string>
     <string name="choose_another">Elegir otro</string>
-    <string name="error_not_a_disc">No es la imagen de un disco de Xbox 360. Si es un ZIP o parecido, descomprímelo antes y elige el archivo .iso que lleva dentro.</string>
+    <string name="error_not_a_disc">No es la imagen de un disco de Xbox 360. Elige el archivo .iso de tu disco.</string>
     <string name="error_truncated">Tu copia está incompleta: le falta el final. Vuelve a copiarla al teléfono.</string>
     <string name="error_damaged">Tu copia está dañada. Vuelve a sacarla del disco.</string>
     <string name="error_other_game">Es el disco de otro juego, o de otra versión de este. La app solo funciona con la versión exacta con la que se hizo.</string>
@@ -85,4 +84,7 @@
     <string name="picture_fills">Llena la pantalla</string>
     <string name="picture_original">16:9, como en la consola</string>
     <string name="buttons_auto">Los de tu mando</string>
+    <string name="language_add">Añadir otro idioma…</string>
+    <string name="language_add_text">Elige otra vez la imagen de tu disco (.iso). Solo se copia este idioma, unos 20 MB.</string>
+    <string name="error_compressed">Este archivo está comprimido (ZIP, 7z o RAR). Descomprímelo antes con un gestor de archivos y elige el archivo .iso que lleva dentro.</string>
 </resources>

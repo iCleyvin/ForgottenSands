@@ -66,9 +66,8 @@
     <string name="ok">OK</string>
     <string name="achievement_unlocked">Achievement unlocked</string>
     <string name="setup_title">You need your own copy of the game</string>
-    <string name="setup_text">1. On a computer or on this phone, open port.cleyvin.dev and load the image of your Xbox 360 disc.\n2. It gives you ForgottenSands.iso. Put it in the Download folder.\n3. Choose it here. It is set up only once.</string>
+    <string name="setup_text">1. Copy the image of your Xbox 360 disc (an .iso file) to this phone.\n2. Choose the language. Only that one is installed, to take less space.\n3. Choose the file. It is set up only once.</string>
     <string name="setup_choose">Choose the file</string>
-    <string name="setup_help">Open port.cleyvin.dev</string>
     <string name="no_file_picker">This phone has no app to choose files with.</string>
     <string name="checking">Checking your copy…</string>
     <string name="unpacking">Setting up the game: %1$d%%\nKeep this screen open.</string>
@@ -76,7 +75,7 @@
     <string name="setup_done_text">You can now delete the disc image you chose: the game no longer needs it.</string>
     <string name="setup_failed">This file does not work</string>
     <string name="choose_another">Choose another</string>
-    <string name="error_not_a_disc">It is not an Xbox 360 disc image. If it is a ZIP or similar, extract it first and choose the .iso file inside.</string>
+    <string name="error_not_a_disc">It is not an Xbox 360 disc image. Choose the .iso file of your disc.</string>
     <string name="error_truncated">Your copy is incomplete: the end is missing. Copy it to the phone again.</string>
     <string name="error_damaged">Your copy is damaged. Make it again from the disc.</string>
     <string name="error_other_game">It is a disc of another game, or another release of this one. This app only works with the exact release it was made from.</string>
@@ -87,4 +86,7 @@
     <string name="picture_fills">Fills the screen</string>
     <string name="picture_original">16:9, as on the console</string>
     <string name="buttons_auto">To match your controller</string>
+    <string name="language_add">Add another language…</string>
+    <string name="language_add_text">Choose your disc image (.iso) again. Only this language is copied, about 20 MB.</string>
+    <string name="error_compressed">This file is compressed (ZIP, 7z or RAR). Extract it first with a file manager and choose the .iso file inside.</string>
 </resources>

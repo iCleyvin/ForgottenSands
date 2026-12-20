@@ -38,8 +38,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Step 37: the app's start screen. With the game files there (files/game/default.xex) it shows Play / Settings / Quit
@@ -53,6 +56,7 @@ public class SetupActivity extends Activity {
     private static final int[] LIGHTER_LINES = { 1080, 900, 720, 600 };
     private static final int PICK_ISO = 1;
     private static final int PICK_GPU_DRIVER = 2; // Step 38d
+    private static final int PICK_ISO_FOR_LANGUAGE = 3;
     private static final int SAND = 0xFFD8B060, PANEL = 0xFF2A2622;
 
     private TextView text;
@@ -66,6 +70,7 @@ public class SetupActivity extends Activity {
         super.onCreate(savedInstanceState);
         files = getExternalFilesDir(null);
         gameDir = new File(files, "game");
+        language = savedLanguage(savedInstanceState);
         // Step 38: an unpack that was cut off (app closed, phone asleep) leaves this marker: the half-made game folder
         // is not used (it gave a black screen); the player is asked for the disc image again.
         final File unpackMarker = new File(files, "unpack_incomplete");
@@ -84,14 +89,6 @@ public class SetupActivity extends Activity {
             showStart();
             return;
         }
-        // a disc image already copied into the app's folder (for example with a PC over USB) is used as it is
-        File[] list = files.listFiles();
-        if (list != null)
-            for (File f : list)
-                if (f.isFile() && f.getName().toLowerCase().endsWith(".iso")) {
-                    unpack(Uri.fromFile(f));
-                    return;
-                }
         askForIso();
     }
 
@@ -337,7 +334,7 @@ public class SetupActivity extends Activity {
         Rect screen = getWindowManager().getCurrentWindowMetrics().getBounds();
         int sw = Math.max(screen.width(), screen.height()), sh = Math.min(screen.width(), screen.height());
         Option[] options = {
-            new Option("language", getString(R.string.game_language), false, FirstSetup.ENGLISH, FirstSetup.LANGUAGES),
+            new Option("language", getString(R.string.game_language), false, GameFiles.ENGLISH.number, installedLanguages()),
             new Option("resolution", getString(R.string.resolution), true, "auto", resolutions(sw, sh)),
             new Option("fill_screen", getString(R.string.picture_shape), false, "true",
                 "true", getString(R.string.picture_fills),
@@ -391,6 +388,7 @@ public class SetupActivity extends Activity {
             o.button.setTag(o);
             o.button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             addButton(layout, o.button, menuWidth());
+            if (o.key.equals("language")) addLanguageButton(layout);
         }
         Button pick = button(GpuDriver.installed(this) == null ? getString(R.string.driver_choose) : getString(R.string.driver_replace), v -> {
             pickFile(PICK_GPU_DRIVER);
@@ -589,11 +587,18 @@ public class SetupActivity extends Activity {
 
     // ---------------------------------------------------------------- first start: the player's disc image
 
-    private static final String GUIDE = "https://port.cleyvin.dev/#forgotten-sands";
-    /** Where the guide tells the player to put the file: the picker opens there. */
+    private static final String LANGUAGE_STATE = "language";
+    /** Where a file copied by cable or downloaded usually is: the picker opens there. */
     private static final Uri DOWNLOADS = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download");
 
-    /** The first screen a player sees: what the game needs and one button to give it. */
+    /** The language being installed. */
+    private GameFiles.Language language;
+
+    private static String phoneLanguage() {
+        return Locale.getDefault().getLanguage();
+    }
+
+    /** The first screen a player sees: what the game needs, its language and one button to give the disc image. */
     private void askForIso() {
         newScreen();
         LinearLayout layout = column();
@@ -603,13 +608,81 @@ public class SetupActivity extends Activity {
         steps.setPadding(0, 16, 0, 16);
         steps.setGravity(Gravity.START);
         layout.addView(steps, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
-        addButton(layout, button(getString(R.string.setup_choose), v -> pickFile(PICK_ISO)), menuWidth());
-        LinearLayout others = new LinearLayout(this); // side by side, so that everything fits in 480 lines
-        addButton(others, button(getString(R.string.setup_help), v -> openGuide()), menuWidth() * 3 / 5);
-        addButton(others, button(getString(R.string.quit), v -> finish()), menuWidth() * 2 / 5);
-        layout.addView(others, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
+        addButton(layout, button(languageText(), v -> chooseLanguage(GameFiles.LANGUAGES, chosen -> {
+            language = chosen;
+            ((Button) v).setText(languageText());
+        })), menuWidth());
+        Button choose = button(getString(R.string.setup_choose), v -> giveDisc());
+        LinearLayout row = new LinearLayout(this); // side by side, so that everything fits in 480 lines
+        addButton(row, choose, menuWidth() * 3 / 5);
+        addButton(row, button(getString(R.string.quit), v -> finish()), menuWidth() * 2 / 5);
+        layout.addView(row, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
         setContentView(scrolling(layout));
-        select(0);
+        select(menu.indexOf(choose));
+    }
+
+    private String languageText() {
+        return getString(R.string.game_language) + ":   " + language.name;
+    }
+
+    private void chooseLanguage(List<GameFiles.Language> among, Consumer<GameFiles.Language> chosen) {
+        String[] names = new String[among.size()];
+        for (int i = 0; i < names.length; i++) names[i] = among.get(i).name;
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.game_language)
+            .setSingleChoiceItems(names, among.indexOf(language), (dialog, i) -> { chosen.accept(among.get(i)); dialog.dismiss(); })
+            .show();
+    }
+
+    /** A disc image already copied into the app's own folder (with a PC over USB) is used as it is. */
+    private void giveDisc() {
+        File[] list = files.listFiles();
+        if (list != null)
+            for (File f : list)
+                if (f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".iso")) {
+                    install(Uri.fromFile(f));
+                    return;
+                }
+        pickFile(PICK_ISO);
+    }
+
+    /** What the Language setting offers, as value and name pairs. */
+    private String[] installedLanguages() {
+        List<String> pairs = new ArrayList<>();
+        for (GameFiles.Language installed : GameFiles.installed(gameDir)) { pairs.add(installed.number); pairs.add(installed.name); }
+        return pairs.toArray(new String[0]);
+    }
+
+    /** Only one language was installed: another one comes from the same disc image. */
+    private void addLanguageButton(LinearLayout layout) {
+        List<GameFiles.Language> missing = new ArrayList<>(GameFiles.LANGUAGES);
+        missing.removeAll(GameFiles.installed(gameDir));
+        if (missing.isEmpty()) return;
+        Button add = button(getString(R.string.language_add), v -> chooseLanguage(missing, chosen -> {
+            language = chosen;
+            new AlertDialog.Builder(this)
+                .setTitle(chosen.name)
+                .setMessage(R.string.language_add_text)
+                .setPositiveButton(R.string.setup_choose, (d, w) -> pickFile(PICK_ISO_FOR_LANGUAGE))
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+        }));
+        add.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        addButton(layout, add, menuWidth());
+    }
+
+    /** Android may close this screen while the player looks for the file. */
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (language != null) state.putString(LANGUAGE_STATE, language.number);
+    }
+
+    private static GameFiles.Language savedLanguage(Bundle state) {
+        String number = state == null ? null : state.getString(LANGUAGE_STATE);
+        for (GameFiles.Language saved : GameFiles.LANGUAGES)
+            if (saved.number.equals(number)) return saved;
+        return GameFiles.bestFor(phoneLanguage(), GameFiles.LANGUAGES);
     }
 
     private ScrollView scrolling(LinearLayout layout) {
@@ -624,19 +697,11 @@ public class SetupActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
-        if (request == PICK_ISO) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS);
+        if (request != PICK_GPU_DRIVER) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS);
         try {
             startActivityForResult(i, request);
         } catch (ActivityNotFoundException e) {
             android.widget.Toast.makeText(this, R.string.no_file_picker, android.widget.Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void openGuide() {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(GUIDE)));
-        } catch (ActivityNotFoundException e) {
-            android.widget.Toast.makeText(this, GUIDE, android.widget.Toast.LENGTH_LONG).show();
         }
     }
 
@@ -664,13 +729,14 @@ public class SetupActivity extends Activity {
             }).start();
             return;
         }
-        if (requestCode != PICK_ISO)
-            return;
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
-            askForIso();
-            return;
+        boolean picked = resultCode == RESULT_OK && data != null && data.getData() != null;
+        if (requestCode == PICK_ISO) {
+            if (picked) install(data.getData());
+            else askForIso();
+        } else if (requestCode == PICK_ISO_FOR_LANGUAGE) {
+            if (picked) addLanguage(data.getData());
+            else showSettings();
         }
-        unpack(data.getData());
     }
 
     private static void deleteTree(File f) {
@@ -704,51 +770,97 @@ public class SetupActivity extends Activity {
 
     private boolean unpacking;
 
-    private void unpack(Uri uri) {
+    /** Work with the player's disc image. Returns what went wrong, in the player's language, or null. */
+    private interface DiscWork { String run() throws Exception; }
+
+    /** Runs it away from the screen, which shows the progress and stays on. */
+    private void workWithDisc(DiscWork work, Runnable done, Consumer<String> failed) {
         showProgress();
         unpacking = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // Step 38: the screen stays on while unpacking
         new Thread(() -> {
-            final String error = unpackNow(uri);
+            final String error = errorOf(work);
             runOnUiThread(() -> {
                 unpacking = false;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (error == null) showUnpacked();
-                else showUnpackError(error);
+                if (error == null) done.run();
+                else failed.accept(error);
             });
         }).start();
     }
 
-    private void chooseFirstSettings() {
-        FirstSetup.chooseSettings(this, new File(files, "settings.toml"));
+    private String errorOf(DiscWork work) {
+        try {
+            return work.run();
+        } catch (IsoUnpacker.DiscException e) {
+            return getString(messageFor(e.problem));
+        } catch (Exception e) {
+            android.util.Log.e("FSRecomp", "disc image failed", e);
+            return getString(R.string.error_other, e.getMessage());
+        }
     }
 
-    /** Checks the disc image and copies its files. Returns what went wrong, in the player's language, or null. */
-    private String unpackNow(Uri uri) {
+    private void install(Uri disc) {
+        workWithDisc(() -> installNow(disc), this::showUnpacked, error -> showDiscError(error, PICK_ISO));
+    }
+
+    private void addLanguage(Uri disc) {
+        workWithDisc(() -> addLanguageNow(disc), this::showSettings, error -> showDiscError(error, PICK_ISO_FOR_LANGUAGE));
+    }
+
+    private File settingsFile() {
+        return new File(files, "settings.toml");
+    }
+
+    private void chooseFirstSettings() {
+        FirstSetup.chooseSettings(this, settingsFile(), GameFiles.bestFor(phoneLanguage(), GameFiles.installed(gameDir)));
+    }
+
+    private String installNow(Uri disc) throws Exception {
         final File marker = new File(files, "unpack_incomplete");
-        try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+        marker.createNewFile();
+        boolean whole = false;
+        try {
+            String error = copyFromDisc(disc, GameFiles.toPlayIn(language));
+            whole = error == null;
+            if (!whole) return error;
+            chooseFirstSettings();
+            playIn(language);
+            return null;
+        } finally {
+            if (!whole) deleteTree(gameDir); // a second try needs the space
+            marker.delete();
+        }
+    }
+
+    private String addLanguageNow(Uri disc) throws Exception {
+        String error = copyFromDisc(disc, GameFiles.toAdd(language));
+        if (error == null) playIn(language);
+        return error;
+    }
+
+    private void playIn(GameFiles.Language chosen) {
+        new GameSettings(settingsFile()).set("language", chosen.number);
+    }
+
+    /** Checks the disc image and copies those files of it. */
+    private String copyFromDisc(Uri disc, Predicate<String> wanted) throws Exception {
+        try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(disc, "r");
              FileInputStream in = new FileInputStream(pfd.getFileDescriptor())) {
-            IsoUnpacker iso = new IsoUnpacker(in.getChannel());
+            IsoUnpacker iso = new IsoUnpacker(in.getChannel(), wanted);
             if (!iso.isSupportedGame()) return getString(R.string.error_other_game);
             long free = new StatFs(files.getPath()).getAvailableBytes();
             if (free < iso.size())
                 return getString(R.string.error_space, Formatter.formatFileSize(this, iso.size()), Formatter.formatFileSize(this, free));
-            marker.createNewFile();
             iso.unpack(gameDir, this::onUnpacked);
-            chooseFirstSettings();
-            marker.delete();
             return null;
-        } catch (IsoUnpacker.DiscException e) {
-            return getString(messageFor(e.problem));
-        } catch (Exception e) {
-            android.util.Log.e("FSRecomp", "unpack failed", e);
-            return getString(R.string.error_other, e.getMessage());
         }
     }
 
     private static int messageFor(IsoUnpacker.Problem problem) {
         switch (problem) {
             case NOT_A_DISC: return R.string.error_not_a_disc;
+            case COMPRESSED: return R.string.error_compressed;
             case TRUNCATED: return R.string.error_truncated;
             default: return R.string.error_damaged;
         }
@@ -763,12 +875,13 @@ public class SetupActivity extends Activity {
             .show();
     }
 
-    private void showUnpackError(String error) {
-        askForIso();
+    private void showDiscError(String error, int request) {
+        if (request == PICK_ISO) askForIso();
+        else showSettings();
         new AlertDialog.Builder(this)
             .setTitle(R.string.setup_failed)
             .setMessage(error)
-            .setPositiveButton(R.string.choose_another, (d, w) -> pickFile(PICK_ISO))
+            .setPositiveButton(R.string.choose_another, (d, w) -> pickFile(request))
             .setNegativeButton(R.string.cancel, null)
             .show();
     }
