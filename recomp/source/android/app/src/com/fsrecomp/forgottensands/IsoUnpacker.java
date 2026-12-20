@@ -29,6 +29,9 @@ public final class IsoUnpacker {
     private static final long SECTOR = 2048;
     private static final long[] PARTITIONS = { 0L, 0x2080000L, 0xFD90000L, 0x18300000L };
     private static final int MAX_DEPTH = 32;
+    /** What all the folder tables of a disc may take together. Real ones take a few hundred KB. */
+    private static final long MAX_TABLES = 16 << 20;
+    private static final long HASH_STEP = 1 << 20;
     private static final String EXECUTABLE = "default.xex";
     /** SHA-256 of the executable the game's code was translated from (main.cpp checks the same file by its XXH3). */
     private static final String SUPPORTED = "b2b1593e27b99bae4974e084fefcb069e9436d017144e6268e102e3163c806ac";
@@ -37,6 +40,7 @@ public final class IsoUnpacker {
     private final long base, root, rootSize, total;
     private Progress progress;
     private long done;
+    private long tables;
 
     public IsoUnpacker(FileChannel ch) throws IOException {
         this.ch = ch;
@@ -87,7 +91,8 @@ public final class IsoUnpacker {
     private String sha256(Entry e) throws IOException {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            digest.update(read(base + e.sector * SECTOR, (int) e.size));
+            for (long at = 0; at < e.size; at += HASH_STEP)
+                digest.update(read(base + e.sector * SECTOR + at, (int) Math.min(HASH_STEP, e.size - at)));
             StringBuilder hex = new StringBuilder();
             for (byte b : digest.digest()) hex.append(String.format("%02x", b));
             return hex.toString();
@@ -122,7 +127,9 @@ public final class IsoUnpacker {
 
     /** Adds up the files, and makes sure none ends past the image: better to know before copying 5 GB. */
     private long measure(long sector, long size, int depth) throws IOException {
-        if (depth > MAX_DEPTH) throw new DiscException(Problem.DAMAGED);
+        // Whole sectors: folders that contain each other many times run out too, however small they are.
+        tables += (size + SECTOR - 1) / SECTOR * SECTOR;
+        if (depth > MAX_DEPTH || tables > MAX_TABLES) throw new DiscException(Problem.DAMAGED);
         long t = 0;
         for (Entry e : dir(sector, size)) {
             if (!e.dir && base + e.sector * SECTOR + e.size > ch.size()) throw new DiscException(Problem.TRUNCATED);
