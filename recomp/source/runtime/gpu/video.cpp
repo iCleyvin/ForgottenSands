@@ -22,6 +22,7 @@
 #include <os/process.h>
 #include "video.h"
 #include <gpu/wide_picture.h>
+#include <gpu/gpu_memory.h>
 #include "bc_unpack.h"
 #include "shader_translator.h"
 #include <plume_render_interface.h>
@@ -791,7 +792,9 @@ struct UploadAllocator
         auto& chunk = chunks[index];
         if (chunk.buffer == nullptr)
         {
-            chunk.buffer = g_device->createBuffer(RenderBufferDesc::UploadBuffer(SIZE, RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
+            auto desc = RenderBufferDesc::UploadBuffer(SIZE, RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX);
+            desc.committed = true; // not among the textures: when it is freed the system gets it back
+            chunk.buffer = g_device->createBuffer(desc);
             chunk.memory = reinterpret_cast<uint8_t*>(chunk.buffer->map());
             chunk.deviceAddress = chunk.buffer->getDeviceAddress();
         }
@@ -801,12 +804,30 @@ struct UploadAllocator
         return result;
     }
 
+    // A level load fills many chunks in one frame; play needs one or two. What the last frames did not use is given
+    // back, one chunk per frame (freeing them together is a hitch).
+    static constexpr uint32_t WATCHED_FRAMES = 60;
+    uint32_t watched = 0, busiest = 1, needed = UINT32_MAX;
+
     void reset()
     {
+        busiest = std::max(busiest, index + 1);
+        if (++watched == WATCHED_FRAMES)
+        {
+            needed = busiest;
+            busiest = 1;
+            watched = 0;
+        }
+        needed = std::max(needed, index + 1);
+        if (chunks.size() > needed)
+            chunks.pop_back();
+
         index = 0;
         offset = 0;
         dedicated.clear();
     }
+
+    uint64_t reserved() const { return uint64_t(chunks.size()) * SIZE; }
 };
 static UploadAllocator g_uploadAllocators[NUM_FRAMES];
 
@@ -2998,6 +3019,34 @@ static void DropShadow(uint32_t guest)
     if (shadow == g_lastRenderTarget) g_lastRenderTarget = nullptr;
     if (shadow == g_lastDepthStencil) g_lastDepthStencil = nullptr;
     g_pendingDestroy[g_frame].push_back(shadow);
+}
+
+// What the pictures and buffers made from the game's own take, and how much of it has not been drawn for a while.
+static void LogGpuMemory()
+{
+    static constexpr uint64_t IDLE_FRAMES = 1800;
+    GpuMemory::Share textures, idle, targets, buffers;
+    const uint64_t now = g_presentedFrames.load();
+    for (const auto& [header, shadow] : g_shadows)
+    {
+        if (shadow->type == ResourceType::Texture)
+        {
+            const auto t = static_cast<const GuestTexture*>(shadow);
+            if (t->gpuWritten) { targets.Add(t->texture.get()); continue; }
+            textures.Add(t->texture.get());
+            if (t->checkedFrame != ~0ull && t->checkedFrame + IDLE_FRAMES < now) idle.Add(t->texture.get());
+        }
+        else if (shadow->type == ResourceType::Surface)
+            targets.Add(static_cast<const GuestSurface*>(shadow)->textureHolder.get());
+        else if (shadow->type == ResourceType::VertexBuffer || shadow->type == ResourceType::IndexBuffer)
+            buffers.Add(static_cast<const GuestBuffer*>(shadow)->buffer.get());
+    }
+    uint64_t uploads = 0;
+    for (const auto& frame : g_uploadAllocators) uploads += frame.reserved();
+    const auto all = GpuMemory::Reserved(g_device.get());
+    LOGFN("[gpu] memory: {} MB reserved, {} MB in use; textures {} MB ({}), of them not drawn lately {} MB ({}); targets {} MB ({}); buffers {} MB ({}); uploads {} MB",
+        all.reserved >> 20, all.inUse >> 20, textures.bytes >> 20, textures.count, idle.bytes >> 20, idle.count,
+        targets.bytes >> 20, targets.count, buffers.bytes >> 20, buffers.count, uploads >> 20);
 }
 
 // =============================================================================================
@@ -10715,6 +10764,7 @@ static void LogFrameStats()
         LOGFN("[gpu] frame {}: draws {} (skipped {}), clears {}, resolves {}, textures {}, buffers {}, shaders {} ({} failed), pipelines {}",
             frame, g_stats.draws, g_stats.drawsSkipped, g_stats.clears, g_stats.resolves, g_stats.textures, g_stats.buffers,
             g_stats.shaders, g_stats.shaderFailures, g_pipelines.size());
+        LogGpuMemory();
         extern uint64_t XmaDecodedPackets();
         LOGFN("[xma] packets decoded so far: {}", XmaDecodedPackets());
         LOGFN("[gpu] draws with all-zero vertex data: {} of {}", g_debugZeroVbDraws, g_debugZeroVbDraws + g_debugDataVbDraws);
