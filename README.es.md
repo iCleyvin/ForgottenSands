@@ -47,7 +47,8 @@ Necesitas un teléfono Android y la imagen de tu propio disco de Xbox 360 (`.iso
 Los teléfonos modestos ya empiezan con ella.
 
 **Idiomas**: español, inglés, francés, alemán, italiano y neerlandés. Para tener otro más, entra en **Ajustes**,
-**Añadir otro idioma**, y elige otra vez tu `.iso`.
+**Añadir otro idioma**, y elige otra vez tu `.iso`. Una partida ya empezada conserva sus voces; se cambian en el menú principal
+del juego, en **Opciones**, **Idioma de voz**.
 
 ### Jugar en el teléfono
 
@@ -58,6 +59,9 @@ Los teléfonos modestos ya empiezan con ella.
   Si prefieres la imagen de la consola, con franjas, ve a **Ajustes**, **Imagen**.
 - **Resolución**: **Ajustes** ofrece la de tu pantalla y después otras más ligeras con la misma forma. La de la pantalla es la
   más pesada: unos 10 fotogramas por segundo en nuestro Helio G99, donde 1092x480 va igual que la imagen 16:9 de la consola.
+- **Medidor de rendimiento**: viene apagado. En **Ajustes** hay tres diseños: solo los fps, una línea arriba o un recuadro en la
+  esquina. Los dos últimos enseñan también la media, el fotograma más lento de cada segundo (ms), la GPU, la CPU que usa el juego, y la
+  temperatura y el consumo de la batería.
 
 **Si algo falla**, [cuéntanoslo aquí](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Desinstalar la app borra el juego y tus partidas.
 

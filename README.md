@@ -46,7 +46,8 @@ You need an Android phone and the image of your own Xbox 360 disc (`.iso`). No t
 Budget phones start with it already.
 
 **Languages**: English, Spanish, French, German, Italian and Dutch. To have one more, go to **Settings**,
-**Add another language**, and choose your `.iso` again.
+**Add another language**, and choose your `.iso` again. A game already started keeps its voices; change them in the game's main
+menu, under **Options**, **Voice Language**.
 
 ### Playing on the phone
 
@@ -57,6 +58,9 @@ Budget phones start with it already.
   For the console's picture, with bars, go to **Settings**, **Picture**.
 - **Resolution**: **Settings** offers your screen's own size, then lighter ones in the same shape. The screen's own is the
   heaviest: about 10 frames per second on our Helio G99, where 1092x480 gives the same as the console's 16:9 picture.
+- **Performance meter**: off at first. **Settings** has three designs: only the fps, one line at the top or a box in the corner.
+  The last two also show the average, the slowest frame of each second (ms), the GPU, the CPU the game uses, and the
+  battery's temperature and power.
 
 **If something fails**, [tell us here](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Uninstalling the app deletes the game and your saves.
 

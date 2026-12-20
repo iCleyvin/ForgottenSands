@@ -369,9 +369,11 @@ public class SetupActivity extends Activity {
             new Option("vibration", getString(R.string.vibration), false, "true",
                 "true", getString(R.string.on),
                 "false", getString(R.string.off)),
-            new Option("show_fps", getString(R.string.show_fps), false, "false",
-                "false", getString(R.string.off),
-                "true", getString(R.string.show_fps_on)),
+            new Option("meter", getString(R.string.meter), true, MeterView.OFF,
+                MeterView.OFF, getString(R.string.off),
+                MeterView.SMALL, getString(R.string.meter_small),
+                MeterView.LINE, getString(R.string.meter_line),
+                MeterView.BOX, getString(R.string.meter_box)),
             // Step 38d: a custom Vulkan driver (Mesa Turnip) for Adreno 6xx devices, see GpuDriver
             new Option("gpu_driver", getString(R.string.gpu_driver), true, "system",
                 "system", getString(R.string.driver_system),
@@ -805,7 +807,7 @@ public class SetupActivity extends Activity {
     }
 
     private void addLanguage(Uri disc) {
-        workWithDisc(() -> addLanguageNow(disc), this::showSettings, error -> showDiscError(error, PICK_ISO_FOR_LANGUAGE));
+        workWithDisc(() -> addLanguageNow(disc), this::showLanguageAdded, error -> showDiscError(error, PICK_ISO_FOR_LANGUAGE));
     }
 
     private File settingsFile() {
@@ -871,6 +873,16 @@ public class SetupActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle(R.string.setup_done)
             .setMessage(R.string.setup_done_text)
+            .setPositiveButton(R.string.ok, null)
+            .show();
+    }
+
+    /** A saved game keeps the voices it began with; only the game's own menu changes them. */
+    private void showLanguageAdded() {
+        showSettings();
+        new AlertDialog.Builder(this)
+            .setTitle(language.name)
+            .setMessage(R.string.language_added_text)
             .setPositiveButton(R.string.ok, null)
             .show();
     }

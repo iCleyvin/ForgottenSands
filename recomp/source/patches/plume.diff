@@ -142,7 +142,7 @@ index eeb193b..3c07c52 100644
          bool bufferDeviceAddress = false;
  
 diff --git i/plume_vulkan.cpp w/plume_vulkan.cpp
-index 9103ca8..ea7f989 100644
+index 9103ca8..1d1cbfb 100644
 --- i/plume_vulkan.cpp
 +++ w/plume_vulkan.cpp
 @@ -9,6 +9,10 @@
@@ -924,7 +924,7 @@ index 9103ca8..ea7f989 100644
          for (uint32_t i = 0; i < queueFamilyCount; i++) {
              for (uint32_t j = 0; j < queueFamilies[i].queues.size(); j++) {
                  vkGetDeviceQueue(vk, i, j, &queueFamilies[i].queues[j].vk);
-@@ -4064,6 +4502,7 @@ namespace plume {
+@@ -4064,13 +4502,14 @@ namespace plume {
          capabilities.resolveModes = false;
          capabilities.descriptorIndexing = descriptorIndexing;
          capabilities.scalarBlockLayout = scalarBlockLayout;
@@ -932,6 +932,14 @@ index 9103ca8..ea7f989 100644
          capabilities.bufferDeviceAddress = bufferDeviceAddress;
          capabilities.presentWait = presentWait;
          capabilities.displayTiming = supportedOptionalExtensions.find(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) != supportedOptionalExtensions.end();
+         capabilities.maxTextureSize = physicalDeviceProperties.limits.maxImageDimension2D;
+         capabilities.preferHDR = memoryHeapSize > (512 * 1024 * 1024);
+         capabilities.dynamicDepthBias = true;
+-        capabilities.queryPools = true;
++        capabilities.queryPools = physicalDeviceProperties.limits.timestampComputeAndGraphics;
+         capabilities.uma = (description.type == RenderDeviceType::INTEGRATED) && hasHostVisibleDeviceLocalMemory;
+         capabilities.gpuUploadHeap = capabilities.uma;
+ 
 @@ -4088,7 +4527,12 @@ namespace plume {
          nullDescriptorSupported = nullDescriptor;
  

@@ -43,8 +43,6 @@
     <string name="vibration">Vibration</string>
     <string name="on">On</string>
     <string name="off">Off</string>
-    <string name="show_fps">Show frame rate</string>
-    <string name="show_fps_on">On (top left corner)</string>
     <string name="gpu_driver">GPU driver</string>
     <string name="driver_system">System (the device\'s own)</string>
     <string name="driver_choose">Choose a custom GPU driver (.zip)…</string>
@@ -88,5 +86,10 @@
     <string name="buttons_auto">To match your controller</string>
     <string name="language_add">Add another language…</string>
     <string name="language_add_text">Choose your disc image (.iso) again. Only this language is copied, about 20 MB.</string>
+    <string name="language_added_text">The game now uses this language. If you had already started playing, change the voices too: in the game\'s main menu, Options, Voice Language.</string>
     <string name="error_compressed">This file is compressed (ZIP, 7z or RAR). Extract it first with a file manager and choose the .iso file inside.</string>
+    <string name="meter">Performance meter</string>
+    <string name="meter_small">Only the fps</string>
+    <string name="meter_line">One line at the top</string>
+    <string name="meter_box">Box in the corner</string>
 </resources>

@@ -73,38 +73,53 @@ public class GameActivity extends SDLActivity {
             } catch (Exception ignored) {
             }
         }
+        if (!MeterView.OFF.equals(meterDesign(dir))) {
+            try { Os.setenv("FS_METER", "1", true); } catch (Exception ignored) { } // the GPU is timed only for the meter
+        }
         super.onCreate(savedInstanceState);
         // the picture uses the whole screen, also next to the camera hole (the on-screen pad keeps clear of it)
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         running = true;
+        String meter = meterDesign(dir);
+        if (!MeterView.OFF.equals(meter)) addMeter(meter); // under the touch buttons
         addTouchPad(dir);
-        // Settings > Show frame rate (settings.toml show_fps = true): a small counter in the top left corner, from the
-        // game's own present count (nativeShownFps, updated every half second)
-        if (dir != null && "true".equals(new GameSettings(new File(dir, "settings.toml")).get("show_fps", "false")) && mLayout != null) {
-            final TextView fps = new TextView(this);
-            fps.setTextColor(Color.YELLOW);
-            fps.setShadowLayer(3, 1, 1, Color.BLACK);
-            fps.setTextSize(15);
-            fps.setPadding(18, 10, 18, 10);
-            fps.setGravity(Gravity.START);
-            RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
-            lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-            lp.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
-            mLayout.addView(fps, lp);
-            final Handler h = new Handler(Looper.getMainLooper());
-            h.post(new Runnable() {
-                @Override public void run() {
-                    if (!running) return;
-                    float f = 0;
-                    try { f = nativeShownFps(); } catch (Throwable ignored) { }
-                    String drv = "system";
-                    try { drv = nativeGpuDriver(); } catch (Throwable ignored) { }
-                    fps.setText(String.format(java.util.Locale.US, "%.0f fps", f) + ("system".equals(drv) ? "" : "  (" + drv + ")"));
-                    h.postDelayed(this, 500);
-                }
-            });
-        }
+        if (touchPad != null && MeterView.LINE.equals(meter)) touchPad.leaveFreeAtTheTop(MeterLine.heightIn(this));
         startAchievementToasts();
+    }
+
+    private static String meterDesign(File dir) {
+        return dir == null ? MeterView.OFF : new GameSettings(new File(dir, "settings.toml")).get("meter", MeterView.OFF);
+    }
+
+    /** Settings > Performance meter: the chosen design, with the game's own readings (nativeReading, one per second). */
+    private void addMeter(String design) {
+        if (mLayout == null) return;
+        final boolean line = MeterView.LINE.equals(design);
+        final MeterView meter = MeterView.create(this, design);
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
+            line ? RelativeLayout.LayoutParams.MATCH_PARENT : RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
+        lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        lp.addRule(RelativeLayout.ALIGN_PARENT_END);
+        if (!line) lp.topMargin = lp.rightMargin = Math.round(4 * getResources().getDisplayMetrics().density);
+        mLayout.addView(meter, lp);
+        final Handler h = new Handler(Looper.getMainLooper());
+        h.post(new Runnable() {
+            private MeterReading.Source source;
+            @Override public void run() {
+                if (!running) return;
+                h.postDelayed(this, 250);
+                if (source == null) source = new MeterReading.Source(GameActivity.this, customDriver());
+                MeterReading reading = source.next(nativeReading());
+                if (reading == null) return;
+                if (!line) TouchPadView.keepClear(meter, touchPad);
+                meter.show(reading);
+            }
+        });
+    }
+
+    private static String customDriver() {
+        String driver = nativeGpuDriver();
+        return "system".equals(driver) ? null : driver;
     }
 
     // Step 38f (the tester: achievements): a new unlock (from the game's XUserWriteAchievements, kernel/achievements.cpp) is
@@ -171,7 +186,7 @@ public class GameActivity extends SDLActivity {
 
     private static native String nativePollAchievement(); // Step 38f: next new unlock or null
 
-    private static native float nativeShownFps();
+    private static native float[] nativeReading();
     private static native String nativeGpuDriver(); // Step 38d: "system" or the custom driver's name
 
     // Step 37 (the tester: "add support for touch screen controls ... test this build on my galaxy s26"): the on-screen pad.

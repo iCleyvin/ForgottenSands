@@ -137,6 +137,29 @@ public final class TouchPadView extends View {
         layoutPad(w, h);
     }
 
+    private float freeAtTheTop;
+
+    /** Moves the buttons down, below something drawn along the top of the screen. */
+    void leaveFreeAtTheTop(int pixels) {
+        freeAtTheTop = pixels;
+    }
+
+    /** Moves something in the top right corner clear of the camera hole and, while they are shown, of the touch buttons: it
+     *  stays above the triggers if it fits there; otherwise it goes between START and them, or under START. */
+    static void keepClear(View corner, TouchPadView pad) {
+        DisplayCutout cutout = corner.getRootWindowInsets().getDisplayCutout();
+        float left = cutout == null ? 0 : cutout.getSafeInsetRight(), down = 0;
+        if (pad != null && pad.shown) {
+            RectF trigger = pad.buttons[10].r, start = pad.buttons[13].r;
+            if (corner.getTop() + corner.getHeight() > trigger.top) {
+                left = pad.getWidth() - trigger.left;
+                if (trigger.left - start.right < corner.getWidth() + 2 * pad.u) down = start.bottom;
+            }
+        }
+        corner.setTranslationX(-left);
+        corner.setTranslationY(down);
+    }
+
     private void layoutPad(int w, int h) {
         u = Math.min(w, h) / 100f;
         float left = 0, right = 0;
@@ -163,7 +186,8 @@ public final class TouchPadView extends View {
         pill(buttons[10], r - pw, 11 * u, pw, ph); pill(buttons[11], r - pw, 21 * u, pw, ph);
         // select / start
         float sw = 17 * u, sh = 7 * u;
-        pill(buttons[12], w / 2f - sw - 3 * u, 3 * u, sw, sh); pill(buttons[13], w / 2f + 3 * u, 3 * u, sw, sh);
+        float top = Math.max(3 * u, freeAtTheTop + u);
+        pill(buttons[12], w / 2f - sw - 3 * u, top, sw, sh); pill(buttons[13], w / 2f + 3 * u, top, sw, sh);
     }
 
     private static void place(Btn b, float cx, float cy, float rad) {

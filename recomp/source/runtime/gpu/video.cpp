@@ -360,36 +360,6 @@ static uint32_t StackArg(const PPCContext& ctx, uint32_t index)
 // Objects our own hooks create (shaders, vertex declarations) still carry RESOURCE_MAGIC.
 static void PreloadShaderCache(); // Step 35b: shader cache read into memory at start
 static void LoadPipelineCache(); // Step 37 (Android): Vulkan pipeline cache kept between starts
-// Step 37 (the tester: "add an fps option in settings so i can see"): frames per second over the last half second, read by
-// the Android app's on-screen counter (GameActivity, settings.toml show_fps) through nativeShownFps().
-static std::atomic<float> g_shownFps{0.0f};
-#ifdef __ANDROID__
-void FsGpuDriverFramePresented(); // Step 38d (os/android_gpu_driver.cpp)
-#endif
-static void UpdateShownFps()
-{
-#ifdef __ANDROID__
-    FsGpuDriverFramePresented();
-#endif
-    static auto s_start = std::chrono::steady_clock::now();
-    static uint32_t s_frames = 0;
-    s_frames++;
-    const auto now = std::chrono::steady_clock::now();
-    const double secs = std::chrono::duration<double>(now - s_start).count();
-    if (secs >= 0.5)
-    {
-        g_shownFps = float(s_frames / secs);
-        s_frames = 0;
-        s_start = now;
-    }
-}
-#ifdef __ANDROID__
-#include <jni.h>
-extern "C" JNIEXPORT jfloat JNICALL Java_com_fsrecomp_forgottensands_GameActivity_nativeShownFps(JNIEnv*, jclass)
-{
-    return g_shownFps.load();
-}
-#endif
 static void SavePipelineCacheIfGrown();
 static GuestResource* GetShadow(uint32_t guest, ResourceType type);
 static std::unordered_map<uint32_t, struct GuestTexture*> g_resolvedByBase;
@@ -3110,6 +3080,97 @@ static void OcclusionFrameBegin()
     g_oqBegun[g].clear();
 }
 
+// What the Android app's performance meter shows (GameActivity, settings.toml meter), one reading per second of play.
+// The GPU's share is the time between two timestamps of every frame. Both are written once the work before them is done,
+// so a frame that waits for the one before it is not counted twice; the copy to the screen, which waits for the display,
+// is left out.
+#ifdef __ANDROID__
+void FsGpuDriverFramePresented(); // Step 38d (os/android_gpu_driver.cpp)
+#endif
+namespace Meter
+{
+    using Clock = std::chrono::steady_clock;
+    struct Reading { float fps = 0, worstMs = 0, gpuPercent = -1, number = 0; }; // -1: this GPU has no timestamps
+    static std::mutex s_mutex;
+    static Reading s_reading;
+    static std::unique_ptr<RenderQueryPool> s_pools[NUM_FRAMES];
+    static bool s_written[NUM_FRAMES];
+    static double s_gpuMs = 0;
+
+    static bool GpuOn()
+    {
+        static const bool s_on = getenv("FS_METER") != nullptr && g_capabilities.queryPools;
+        return s_on;
+    }
+
+    // Right after the frame's command list begins: the frame that used it before is complete.
+    static void GpuFrameBegins()
+    {
+        if (!GpuOn()) return;
+        auto& pool = s_pools[g_frame];
+        if (pool == nullptr) pool = g_device->createQueryPool(2);
+        if (std::exchange(s_written[g_frame], false))
+        {
+            pool->queryResults();
+            const uint64_t* ns = pool->getResults();
+            if (ns[1] > ns[0]) s_gpuMs += double(ns[1] - ns[0]) / 1e6;
+        }
+        g_commandLists[g_frame]->resetQueryPool(pool.get(), 0, 2);
+        g_commandLists[g_frame]->writeTimestamp(pool.get(), 0);
+    }
+
+    // Only the first call of a frame counts.
+    static void GpuFrameEnds()
+    {
+        if (!GpuOn() || s_pools[g_frame] == nullptr || s_written[g_frame]) return;
+        g_commandLists[g_frame]->writeTimestamp(s_pools[g_frame].get(), 1);
+        s_written[g_frame] = true;
+    }
+
+    static void FramePresented()
+    {
+#ifdef __ANDROID__
+        FsGpuDriverFramePresented();
+#endif
+        static Clock::time_point s_start = Clock::now(), s_last = s_start;
+        static uint32_t s_frames = 0;
+        static double s_worstMs = 0;
+        const auto now = Clock::now();
+        const auto msSince = [now](Clock::time_point then) { return std::chrono::duration<double, std::milli>(now - then).count(); };
+        s_frames++;
+        s_worstMs = std::max(s_worstMs, msSince(s_last));
+        s_last = now;
+        const double ms = msSince(s_start);
+        if (ms < 1000) return;
+        {
+            std::lock_guard lock(s_mutex);
+            s_reading.fps = float(s_frames * 1000 / ms);
+            s_reading.worstMs = float(s_worstMs);
+            s_reading.gpuPercent = GpuOn() ? float(std::min(100.0, s_gpuMs * 100 / ms)) : -1;
+            s_reading.number++;
+        }
+        s_start = now;
+        s_frames = 0;
+        s_worstMs = s_gpuMs = 0;
+    }
+}
+#ifdef __ANDROID__
+#include <jni.h>
+// fps, worst frame (ms), GPU % and the number of the reading
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_fsrecomp_forgottensands_GameActivity_nativeReading(JNIEnv* env, jclass)
+{
+    Meter::Reading r;
+    {
+        std::lock_guard lock(Meter::s_mutex);
+        r = Meter::s_reading;
+    }
+    const jfloat values[] = { r.fps, r.worstMs, r.gpuPercent, r.number };
+    jfloatArray out = env->NewFloatArray(4);
+    if (out != nullptr) env->SetFloatArrayRegion(out, 0, 4, values);
+    return out;
+}
+#endif
+
 // Step 37 diag (FS_SHADOW_OQ=1): how many pixels each draw into the shadow cascades covers, measured on the GPU
 // (one occlusion query per draw, read back 4 frames later) - logged whenever a draw's count differs from the
 // frame before. Finds a caster that drew nothing for one frame.
@@ -3240,6 +3301,7 @@ static void BeginFrame()
     g_uploadEpoch++;
 
     g_commandLists[g_frame]->begin();
+    Meter::GpuFrameBegins();
     OcclusionFrameBegin();
     ShadowDiag::FrameBegin();
     SetGlobalBindings();
@@ -3297,6 +3359,7 @@ static void WaitForPendingPresent()
 static void SubmitAndAdvance(bool present, uint32_t swapChainIndex, bool acquired)
 {
     auto& commandList = g_commandLists[g_frame];
+    Meter::GpuFrameEnds();
     commandList->end();
 
     if (present && acquired)
@@ -3877,6 +3940,7 @@ static void PresentDescriptor(const RenderTexture* source, uint32_t descriptorIn
             g_swapChain->acquireTexture(g_acquireSemaphores[g_frame].get(), &index);
     }
 
+    Meter::GpuFrameEnds();
     if (acquired)
     {
         RenderTexture* swapTexture = g_swapChain->getTexture(index);
@@ -3958,7 +4022,7 @@ static void PresentDescriptor(const RenderTexture* source, uint32_t descriptorIn
     g_presentedFrames++;
     SubmitAndAdvance(true, index, acquired);
     SavePipelineCacheIfGrown();
-    UpdateShownFps();
+    Meter::FramePresented();
 }
 
 // Screenshot: blit into an RGBA8 texture, copy to a readback buffer, wait, write BMP.

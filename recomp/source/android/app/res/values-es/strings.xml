@@ -41,8 +41,6 @@
     <string name="vibration">Vibración</string>
     <string name="on">Sí</string>
     <string name="off">No</string>
-    <string name="show_fps">Mostrar los fps</string>
-    <string name="show_fps_on">Sí (arriba a la izquierda)</string>
     <string name="gpu_driver">Controlador gráfico</string>
     <string name="driver_system">El del teléfono</string>
     <string name="driver_choose">Elegir otro controlador gráfico (.zip)…</string>
@@ -86,5 +84,10 @@
     <string name="buttons_auto">Los de tu mando</string>
     <string name="language_add">Añadir otro idioma…</string>
     <string name="language_add_text">Elige otra vez la imagen de tu disco (.iso). Solo se copia este idioma, unos 20 MB.</string>
+    <string name="language_added_text">El juego ya usa este idioma. Si ya habías empezado a jugar, cambia también las voces: en el menú principal del juego, Opciones, Idioma de voz.</string>
     <string name="error_compressed">Este archivo está comprimido (ZIP, 7z o RAR). Descomprímelo antes con un gestor de archivos y elige el archivo .iso que lleva dentro.</string>
+    <string name="meter">Medidor de rendimiento</string>
+    <string name="meter_small">Solo los fps</string>
+    <string name="meter_line">Una línea arriba</string>
+    <string name="meter_box">Recuadro en la esquina</string>
 </resources>
