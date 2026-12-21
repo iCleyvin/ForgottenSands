@@ -213,6 +213,7 @@ else()
     list(APPEND FS_RUNTIME_SOURCES "${RT}/os/linux/process_linux.cpp")
     if (ANDROID)
         list(APPEND FS_RUNTIME_SOURCES "${RT}/os/android_screen.cpp")
+        list(APPEND FS_RUNTIME_SOURCES "${RT}/os/android_problem.cpp") # why the game stops, in the player's language
         list(APPEND FS_RUNTIME_SOURCES "${RT}/os/android_gpu_driver.cpp") # Step 38d: custom GPU driver (Turnip)
     endif()
 endif()

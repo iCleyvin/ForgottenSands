@@ -4247,6 +4247,7 @@ void Video::ToggleFullscreen()
 static std::string g_startupError;
 const std::string& Video::StartupError() { return g_startupError; }
 #ifdef __ANDROID__
+#include <os/android_problem.h>
 const std::string& FsCustomDriverProblem(); // Step 38d (os/android_gpu_driver.cpp)
 const std::string& FsDriverStatus();
 void FsCustomDriverNotUsed(const std::string& why);
@@ -4260,8 +4261,11 @@ static void GpuFatalError(const char* message)
     os::logger::Flush();
     const std::string text = std::string("The game has to stop: ") + message +
         "\n\nYour GPU or its driver may not be supported. Please report it with the file ForgottenSandsRecomp.log"
-        " (Android/data/com.fsrecomp.forgottensands/files on this device).";
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Forgotten Sands", text.c_str(), nullptr);
+        " (Android/data/dev.cleyvin.forgottensands/files on this device).";
+#ifdef __ANDROID__
+    if (!TellPlayer("gpu_fatal", message)) // in the player's language (os/android_problem.cpp); English if the app cannot
+#endif
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Forgotten Sands", text.c_str(), nullptr);
     _exit(4);
 }
 
@@ -4399,7 +4403,7 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver)
     {
         const std::string text = "Your custom GPU driver is not used: " + FsCustomDriverProblem() + ".\n\nThe device's own driver is used instead. You can choose the driver again under Settings > GPU driver.";
         LOGFN_WARNING("[gpu] {}", text);
-        if (Config::Window)
+        if (Config::Window && !TellPlayer("driver", FsCustomDriverProblem()))
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Forgotten Sands", text.c_str(), nullptr);
     }
 #endif

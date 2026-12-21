@@ -23,6 +23,9 @@
 #include <os/logger.h>
 #include <os/process.h>
 #include <os/perf.h>
+#ifdef __ANDROID__
+#include <os/android_problem.h>
+#endif
 
 #ifdef _WIN32
 #include <timeapi.h>
@@ -56,11 +59,28 @@ void init()
 // it was made from (Prince of Persia: The Forgotten Sands, Xbox 360 disc, title 5553083E). 0 = not checked.
 static constexpr uint64_t SUPPORTED_XEX_HASH = 0xC7AA0665D38C2FFEull;
 static std::string U8Path(const std::filesystem::path& p) { auto s = p.u8string(); return std::string(s.begin(), s.end()); }
-static void ShowMessage(bool error, const std::string& text)
+// `code` and `detail`: on Android the app says it in the player's language (os/android_problem.cpp); the English text
+// is for the PC, and for Android only if the app could not be asked.
+static void ShowMessage(bool error, const std::string& text, const char* code = nullptr, const std::string& detail = {})
 {
     LOGFN("{}", text);
+#ifdef __ANDROID__
+    if (code && TellPlayer(code, detail))
+        return;
+#endif
     if (Config::Window) // never a window in headless test runs
         SDL_ShowSimpleMessageBox(error ? SDL_MESSAGEBOX_ERROR : SDL_MESSAGEBOX_INFORMATION, "Forgotten Sands Recompiled", text.c_str(), nullptr);
+}
+
+// After the player has been told why: on Android the process ends here, so that the next start is a clean one (SDL would
+// only close the screen and keep this process, with the game's memory, for the next try).
+static int Stop(int code)
+{
+    os::logger::Flush();
+#ifdef __ANDROID__
+    std::_Exit(code);
+#endif
+    return code;
 }
 
 // The game folder: there already, or unpacked from the player's disc image (.iso) next to the exe.
@@ -83,7 +103,7 @@ static bool PrepareGameFolder(const std::filesystem::path& exeRoot, bool interac
         ShowMessage(true, "The game files are missing.\n\nPut your own disc image of Prince of Persia: The Forgotten Sands "
             "(Xbox 360, a .iso file) into this folder:\n\n" + U8Path(exeRoot) + "\n\nand start the game again. "
             "It is unpacked into the 'game' folder at the first start. Or copy the files of an already unpacked "
-            "disc into the 'game' folder (default.xex must be in it).");
+            "disc into the 'game' folder (default.xex must be in it).", "files", "no " + U8Path(Config::XexPath));
         return false;
     }
     const auto& iso = isos.front();
@@ -99,7 +119,8 @@ static bool PrepareGameFolder(const std::filesystem::path& exeRoot, bool interac
     });
     if (!ok || !std::filesystem::exists(Config::XexPath, ec))
     {
-        ShowMessage(true, "The disc image could not be unpacked: " + (ok ? std::string("it has no default.xex") : error));
+        ShowMessage(true, "The disc image could not be unpacked: " + (ok ? std::string("it has no default.xex") : error), "files",
+            U8Path(iso.filename()) + ": " + (ok ? std::string("it has no default.xex") : error));
         return false;
     }
     LOGFN("[iso] done: {}", (const char*)Config::GamePath.u8string().c_str());
@@ -110,6 +131,12 @@ static bool PrepareGameFolder(const std::filesystem::path& exeRoot, bool interac
 static bool CheckGameVersion(bool allowAny)
 {
     std::ifstream f(Config::XexPath, std::ios::binary);
+    if (!f)
+    {
+        // was: an unreadable file hashed as empty, and was called "a different version"
+        ShowMessage(true, "default.xex could not be read: " + U8Path(Config::XexPath), "files", "cannot read " + U8Path(Config::XexPath));
+        return false;
+    }
     std::vector<char> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     const uint64_t h = XXH3_64bits(data.data(), data.size());
     LOGFN("default.xex: {} bytes, XXH3 {:016X}", data.size(), h);
@@ -117,7 +144,8 @@ static bool CheckGameVersion(bool allowAny)
         return true;
     ShowMessage(true, "This copy of the game is not supported.\n\nForgotten Sands Recompiled needs the Xbox 360 disc release "
         "of Prince of Persia: The Forgotten Sands (title 5553083E) without changes. The default.xex in the game folder "
-        "is a different version (a title update or another release?).");
+        "is a different version (a title update or another release?).", "version",
+        fmt::format("default.xex: {} bytes, XXH3 {:016X}", data.size(), h));
     return false;
 }
 
@@ -232,7 +260,10 @@ int main(int argc, char* argv[])
     if (g_memory.base == nullptr)
     {
         LOGN_ERROR("Could not reserve 4 GB of guest memory.");
-        return 1;
+        // was: the game closed without a word
+        ShowMessage(true, "The game could not reserve the 4 GB of memory space it works in. Close other programs and try again.",
+            "memory", "4 GB of address space could not be reserved");
+        return Stop(1);
     }
     LOGFN("Guest memory at host 0x{:X}{}", (uintptr_t)g_memory.base,
         g_memory.aliased ? "" : " - WARNING: physical memory views not aliased (missing graphics expected)");
@@ -252,11 +283,14 @@ int main(int argc, char* argv[])
     XAudioInitializeSystem();
 
     if (!PrepareGameFolder(exeRoot, Config::Window) || !CheckGameVersion(anyXex))
-        return 1;
+        return Stop(1);
     if (!XexLoadExecutable(Config::XexPath))
     {
         LOGN_ERROR("Failed to load the XEX. Check game_path / xex_path in ForgottenSandsRecomp.toml.");
-        return 1;
+        // was: the game closed without a word (the reason is in the log, just above)
+        ShowMessage(true, "The game's program could not be loaded: " + U8Path(Config::XexPath) + ". See ForgottenSandsRecomp.log.",
+            "xex", U8Path(Config::XexPath) + ", see the log");
+        return Stop(1);
     }
 
     KernelStartTimeStampUpdater();
@@ -290,9 +324,10 @@ int main(int argc, char* argv[])
     {
         LOGN_ERROR("Could not create the Vulkan device; the game cannot render.");
         // Step 38: say why on screen (was: the window closed / stayed black with no word)
-        ShowMessage(true, "The game cannot start on this GPU.\n\n" + (Video::StartupError().empty() ? std::string("Vulkan device creation failed.") : Video::StartupError()) +
-            "\n\nPlease report it with the file ForgottenSandsRecomp.log (on Android: Android/data/dev.cleyvin.forgottensands/files).");
-        return 1;
+        const std::string why = Video::StartupError().empty() ? std::string("Vulkan device creation failed.") : Video::StartupError();
+        ShowMessage(true, "The game cannot start on this GPU.\n\n" + why +
+            "\n\nPlease report it with the file ForgottenSandsRecomp.log (on Android: Android/data/dev.cleyvin.forgottensands/files).", "gpu", why);
+        return Stop(1);
     }
 
     std::atomic<bool> guestDone = false;
