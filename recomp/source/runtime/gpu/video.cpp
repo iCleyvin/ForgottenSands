@@ -10756,9 +10756,63 @@ PPC_FUNC(sub_821C1868)
     ctx.r3.u64 = 0;
 }
 
+// Step 39 (the tester on the POCO X6 Pro: more and more stutters, 5.4 GB of graphics memory after 40 minutes): the game
+// keeps the texture headers of the places the player has left, so their shadows (GPU memory and the level-0 copy in
+// RAM) stayed for the whole session - 4.6 GB of the textures had not been drawn for over a minute. Over the budget,
+// the textures not drawn for the longest time are dropped, oldest first; one that is drawn again is uploaded again
+// from the game's memory, where it still is. GPU-made textures, movie planes and resolve memory are never dropped.
+// FS_TEXTURE_BUDGET_MB=<n> (default 1024), FS_TEXTURE_IDLE_FRAMES=<n> (default 1800), FS_NO_TEXTURE_EVICT=1: off.
+static void EvictIdleTextures()
+{
+    static const bool s_off = getenv("FS_NO_TEXTURE_EVICT") != nullptr;
+    static const uint64_t s_budget = uint64_t(getenv("FS_TEXTURE_BUDGET_MB") ? std::max(64, atoi(getenv("FS_TEXTURE_BUDGET_MB"))) : 1024) << 20;
+    static const uint64_t s_idleFrames = getenv("FS_TEXTURE_IDLE_FRAMES") ? std::max(60, atoi(getenv("FS_TEXTURE_IDLE_FRAMES"))) : 1800;
+    if (s_off)
+        return;
+    struct Idle { uint64_t drawnFrame; uint32_t header; uint64_t bytes; };
+    const uint64_t now = g_presentedFrames.load();
+    uint64_t total = 0;
+    std::vector<Idle> idle;
+    for (const auto& [header, shadow] : g_shadows)
+    {
+        if (shadow->type != ResourceType::Texture)
+            continue;
+        const auto t = static_cast<const GuestTexture*>(shadow);
+        if (t->gpuWritten || t->resolveAlias || t->hdFrame != 0 || t == g_frontBuffer)
+            continue;
+        GpuMemory::Share share;
+        share.Add(t->texture.get());
+        total += share.bytes;
+        if (t->checkedFrame != ~0ull && t->checkedFrame + s_idleFrames < now)
+            idle.push_back({ t->checkedFrame, header, share.bytes });
+    }
+    if (total <= s_budget || idle.empty())
+        return;
+    std::sort(idle.begin(), idle.end(), [](const Idle& a, const Idle& b) { return a.drawnFrame < b.drawnFrame; });
+    uint64_t dropped = 0;
+    size_t count = 0;
+    for (const Idle& i : idle)
+    {
+        if (total - dropped <= s_budget)
+            break;
+        DropShadow(i.header);
+        dropped += i.bytes;
+        count++;
+    }
+    static std::atomic<int> s_logged{0};
+    if (s_logged++ < 200)
+        LOGFN("[gpu] textures over the budget ({} MB of {} MB): {} not drawn for the longest time dropped, {} MB", total >> 20, s_budget >> 20, count, dropped >> 20);
+}
+
 static void LogFrameStats()
 {
     uint64_t frame = g_presentedFrames.load();
+    static uint64_t s_evictFrame = ~0ull;
+    if (frame % 300 == 150 && frame != s_evictFrame)
+    {
+        s_evictFrame = frame;
+        EvictIdleTextures();
+    }
     if (frame < 5 || (frame % 300) == 0)
     {
         LOGFN("[gpu] frame {}: draws {} (skipped {}), clears {}, resolves {}, textures {}, buffers {}, shaders {} ({} failed), pipelines {}",
