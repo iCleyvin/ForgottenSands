@@ -93,14 +93,47 @@ final class Updater {
             if (!APK_NAME.equals(a.optString("name"))) continue;
             String body = latest.optString("body", "");
             String sha = a.optString("digest", "").startsWith("sha256:") ? a.optString("digest").substring(7) : shaInNotes(body);
-            if (sha == null) return null; // no hash to check it against: not offered
+            // no hash to check it against: never installed from here. The daily check stays quiet; asked, it says why.
+            if (sha == null) return notOffered(c, anyway, c.getString(R.string.update_no_hash, version));
             return new Release(tag, version, notesFor(body, Locale.getDefault().getLanguage()), a.getString("browser_download_url"), sha.toLowerCase(Locale.ROOT), a.optLong("size"));
         }
+        return notOffered(c, anyway, c.getString(R.string.update_no_apk, version));
+    }
+
+    /** What the player is told instead of an update: a message already in their language. */
+    static final class Failure extends Exception {
+        Failure(String message) { super(message); }
+    }
+
+    private static Release notOffered(Context c, boolean asked, String why) throws Failure {
+        android.util.Log.w("FSRecomp", "update not offered: " + why);
+        if (asked) throw new Failure(why);
         return null;
     }
 
+    /** Why talking to GitHub or downloading failed, in the player's language, with the exact cause. */
+    static String describe(Context c, Exception e) {
+        if (e instanceof Failure) return e.getMessage();
+        if (e instanceof java.net.UnknownHostException || e instanceof java.net.ConnectException || e instanceof java.net.NoRouteToHostException)
+            return c.getString(R.string.update_no_internet, String.valueOf(e.getMessage()));
+        if (e instanceof java.net.SocketTimeoutException) return c.getString(R.string.update_timeout);
+        if (e instanceof javax.net.ssl.SSLException) return c.getString(R.string.update_secure, String.valueOf(e.getMessage()));
+        if (e instanceof org.json.JSONException) return c.getString(R.string.update_bad_answer, String.valueOf(e.getMessage()));
+        String message = e.getMessage();
+        if (message != null && message.contains("ENOSPC")) return c.getString(R.string.update_space);
+        return c.getString(R.string.update_failed, e.getClass().getSimpleName() + (message == null ? "" : ": " + message));
+    }
+
+    /** GitHub's answer, or the reason it gave none: 403 and 429 mean too many questions from this network for now. */
+    private static void checkAnswer(Context c, HttpURLConnection http) throws IOException, Failure {
+        int code = http.getResponseCode();
+        if (code == HttpURLConnection.HTTP_OK) return;
+        if (code == 403 || code == 429) throw new Failure(c.getString(R.string.update_rate, code));
+        throw new Failure(c.getString(R.string.update_http, code, String.valueOf(http.getResponseMessage())));
+    }
+
     /** Test builds (package name ending in .prueba) read files/update_test.json, if there is one, instead of GitHub. */
-    private static String readLatest(Context c) throws IOException {
+    private static String readLatest(Context c) throws IOException, Failure {
         File test = new File(c.getExternalFilesDir(null), "update_test.json");
         if (c.getPackageName().endsWith(".prueba") && test.isFile()) {
             try (InputStream in = new FileInputStream(test)) {
@@ -109,6 +142,7 @@ final class Updater {
         }
         HttpURLConnection http = (HttpURLConnection) open(LATEST, c);
         http.setRequestProperty("Accept", "application/vnd.github+json");
+        checkAnswer(c, http);
         try (InputStream in = http.getInputStream()) {
             return new String(readAll(in), StandardCharsets.UTF_8);
         } finally {
@@ -135,7 +169,7 @@ final class Updater {
         try {
             PackageInfo p = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
             return p.versionName == null ? "0" : p.versionName;
-        } catch (Exception e) {
+        } catch (Exception e) { // its own package is always there; "0" only makes any release look newer
             return "0";
         }
     }
@@ -192,8 +226,15 @@ final class Updater {
         try {
             id = installer.createSession(params);
             try (PackageInstaller.Session session = installer.openSession(id)) {
-                String hash = copyInto(session, open(r.apkUrl, c), r.size, progress, cancelled);
+                URLConnection from = open(r.apkUrl, c);
+                if (from instanceof HttpURLConnection) checkAnswer(c, (HttpURLConnection) from);
+                long[] got = new long[2];
+                String hash = copyInto(session, from, r.size, progress, cancelled, got);
                 if (cancelled.get()) { session.abandon(); return null; }
+                if (got[1] > 0 && got[0] != got[1]) {
+                    session.abandon();
+                    return c.getString(R.string.update_cut, android.text.format.Formatter.formatFileSize(c, got[0]), android.text.format.Formatter.formatFileSize(c, got[1]));
+                }
                 if (!hash.equals(r.sha256)) { session.abandon(); return c.getString(R.string.update_bad_download); }
                 Intent result = new Intent(INSTALL_RESULT).setPackage(c.getPackageName());
                 PendingIntent sender = PendingIntent.getBroadcast(c, id, result, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
@@ -202,13 +243,14 @@ final class Updater {
             }
         } catch (Exception e) {
             android.util.Log.e("FSRecomp", "update failed", e);
+            // the session is only a half-written download: if Android cannot drop it, it drops it itself later
             if (id >= 0) try { installer.abandonSession(id); } catch (Exception ignored) { }
-            return c.getString(R.string.update_failed, e.getMessage());
+            return describe(c, e);
         }
     }
 
     /** Streams the download into the session; returns its SHA-256 in hex. */
-    private static String copyInto(PackageInstaller.Session session, URLConnection from, long size, Progress progress, AtomicBoolean cancelled) throws Exception {
+    private static String copyInto(PackageInstaller.Session session, URLConnection from, long size, Progress progress, AtomicBoolean cancelled, long[] got) throws Exception {
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         long done = 0, total = from.getContentLengthLong() > 0 ? from.getContentLengthLong() : size;
         try (InputStream in = from.getInputStream(); OutputStream out = session.openWrite("base.apk", 0, total > 0 ? total : -1)) {
@@ -221,6 +263,8 @@ final class Updater {
             }
             session.fsync(out);
         }
+        got[0] = done;
+        got[1] = total;
         StringBuilder hex = new StringBuilder();
         for (byte x : sha.digest()) hex.append(String.format(Locale.ROOT, "%02x", x));
         return hex.toString();

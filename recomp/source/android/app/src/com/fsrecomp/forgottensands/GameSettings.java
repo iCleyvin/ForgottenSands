@@ -15,6 +15,10 @@ import java.util.regex.Pattern;
 final class GameSettings {
     private final File file;
     private String text;
+    /** Why the file could not be read or written last time ("path: why"), or null. */
+    private String problem;
+    /** It exists and could not be read: writing it would lose the player's other settings. */
+    private boolean unreadable;
 
     GameSettings(File file) {
         this.file = file;
@@ -25,11 +29,17 @@ final class GameSettings {
                 int n = 0, r;
                 while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
                 t = new String(b, 0, n, StandardCharsets.UTF_8);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                // the game cannot read it either and would start with its defaults without a word: the app says so
+                problem = DiscException.about(file.getPath(), e);
+                unreadable = true;
             }
         }
         text = t;
     }
+
+    /** Why the file could not be read or saved, or null if it could. */
+    String problem() { return problem; }
 
     private static Pattern line(String key) {
         return Pattern.compile("^[ \\t]*" + Pattern.quote(key) + "[ \\t]*=[ \\t]*([^\\r\\n#]*?)[ \\t]*(#[^\\r\\n]*)?$", Pattern.MULTILINE);
@@ -46,14 +56,17 @@ final class GameSettings {
 
     /** Sets a key (value written as given: pass quotes for strings) and saves the file. */
     boolean set(String key, String value) {
+        if (unreadable) return false; // problem() still says why
         Matcher m = line(key).matcher(text);
         String l = key + " = " + value;
         if (m.find()) text = text.substring(0, m.start()) + l + text.substring(m.end());
         else text = text + (text.isEmpty() || text.endsWith("\n") ? "" : "\n") + l + "\n";
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));
+            problem = null;
             return true;
         } catch (Exception e) {
+            problem = DiscException.about(file.getPath(), e);
             return false;
         }
     }

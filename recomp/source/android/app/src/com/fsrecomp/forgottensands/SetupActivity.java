@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -66,6 +67,8 @@ public class SetupActivity extends Activity {
     private static final int PICK_GPU_DRIVER = 2; // Step 38d
     private static final int PICK_ISO_FOR_LANGUAGE = 3;
     private static final int ALLOW_INSTALLS = 4; // Step 39: Android's "install unknown apps" switch for this app
+    // the files of the disc already taken out of it, in a folder (Android's folder picker)
+    private static final int PICK_FOLDER = 5, PICK_FOLDER_FOR_LANGUAGE = 6;
     // Step 39 (the tester: "redesign it so it looks good, I don't like the badly fitted buttons"): one palette, and every
     // size in dp, so that the screens keep their proportions from a 480-line screen to a 2712x1220 one.
     private static final int NIGHT = 0xFF0D0B09, PANEL = 0xFF1A1511, LINE = 0xFF3B3127, SAND = 0xFFD8B060, INK = 0xFF140F08,
@@ -85,15 +88,30 @@ public class SetupActivity extends Activity {
         files = getExternalFilesDir(null);
         gameDir = new File(files, "game");
         language = savedLanguage(savedInstanceState);
+        shown = this;
+        // The screen can be made again while the copy runs (Android turns it back from a file picker held upright,
+        // or the language of the phone changed): the copy goes on, and its end is told on this screen, never lost.
+        if (undelivered != null) {
+            Consumer<SetupActivity> result = undelivered;
+            undelivered = null;
+            result.accept(this);
+            return;
+        }
+        if (unpacking) {
+            showProgress();
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            return;
+        }
         // Step 38: an unpack that was cut off (app closed, phone asleep) leaves this marker: the half-made game folder
         // is not used (it gave a black screen); the player is asked for the disc image again.
         final File unpackMarker = new File(files, "unpack_incomplete");
-        if (unpackMarker.isFile()) {
+        boolean cutOff = unpackMarker.isFile();
+        if (cutOff) {
             deleteTree(gameDir);
             unpackMarker.delete();
         }
         final boolean haveGame = new File(gameDir, "default.xex").isFile();
-        if (haveGame) chooseFirstSettings(); // a game folder copied over USB never went through unpackNow
+        String settingsProblem = haveGame ? chooseFirstSettings() : null; // a game folder copied over USB never went through unpackNow
         // the game already running (the player came back from the home screen): go straight back to it
         if (haveGame && (GameActivity.running || getIntent().getBooleanExtra("play", false))) {
             startGame();
@@ -101,9 +119,77 @@ public class SetupActivity extends Activity {
         }
         if (haveGame) {
             showStart();
+            if (settingsProblem != null) message(getString(R.string.settings_title), getString(R.string.settings_not_saved, settingsProblem));
+            else tellLastExit();
             return;
         }
         askForIso();
+        if (cutOff) message(getString(R.string.setup_cut_off_title), getString(R.string.setup_cut_off));
+    }
+
+    // ---------------------------------------------------------------- the game closed by itself last time
+
+    /**
+     * Android keeps why the app's last runs ended (ApplicationExitInfo, Android 11 on, as the app is): a crash, a
+     * stop that the game asked for after an error, or the phone running out of memory while it was in front. The
+     * player hears it once, the next time they open the app; quitting and Android's usual tidying up are not told.
+     */
+    private void tellLastExit() {
+        android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+        if (am == null) return;
+        List<android.app.ApplicationExitInfo> exits;
+        try {
+            exits = am.getHistoricalProcessExitReasons(getPackageName(), 0, 5);
+        } catch (RuntimeException e) { // only a missing system service: nothing to tell
+            android.util.Log.w("FSRecomp", "exit reasons: " + e);
+            return;
+        }
+        android.content.SharedPreferences prefs = getSharedPreferences("exits", MODE_PRIVATE);
+        long seen = prefs.getLong("seen", -1);
+        long newest = exits.isEmpty() ? 0 : exits.get(0).getTimestamp();
+        prefs.edit().putLong("seen", Math.max(newest, seen)).apply();
+        if (seen < 0) return; // the first look: whatever happened before this version is not this version's to tell
+        for (android.app.ApplicationExitInfo exit : exits) {
+            if (exit.getTimestamp() <= seen) break;
+            String why = exitText(exit);
+            if (why == null) continue;
+            android.util.Log.w("FSRecomp", "last exit: " + exit);
+            message(getString(R.string.last_exit_title), why + reportHint());
+            return;
+        }
+    }
+
+    /** What to tell about one end of the app, or null if it was nothing wrong (or the player was told already). */
+    private String exitText(android.app.ApplicationExitInfo exit) {
+        String description = exit.getDescription() == null ? "" : exit.getDescription();
+        boolean inFront = exit.getImportance() <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE;
+        switch (exit.getReason()) {
+            case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE:
+            case android.app.ApplicationExitInfo.REASON_CRASH:
+                return getString(R.string.exit_crash, description.isEmpty() ? "crash" : description);
+            case android.app.ApplicationExitInfo.REASON_ANR:
+                return getString(R.string.exit_anr);
+            case android.app.ApplicationExitInfo.REASON_LOW_MEMORY:
+                return inFront ? getString(R.string.exit_low_memory) : null;
+            case android.app.ApplicationExitInfo.REASON_SIGNALED:
+                // 9 is how Android ends any app it tidies away; others (11, 6, 7...) are faults
+                return exit.getStatus() == 9 ? null : getString(R.string.exit_crash, "signal " + exit.getStatus());
+            case android.app.ApplicationExitInfo.REASON_EXIT_SELF:
+                // 0: the player quit. 1 and 4: the game stopped after telling why on screen (android_problem.cpp, the
+                // GPU's fatal error). 3 and 7: the crash handler (os/crash.cpp), whose cause is in the log.
+                int status = exit.getStatus();
+                return status == 0 || status == 1 || status == 4 ? null : getString(R.string.exit_crash, "exit " + status);
+            case android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE:
+            case android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
+                return getString(R.string.exit_other, description.isEmpty() ? "reason " + exit.getReason() : description);
+            default:
+                return null;
+        }
+    }
+
+    /** Where the game's log is, to report a problem with it. */
+    private String reportHint() {
+        return getString(R.string.problem_report, files.getPath());
     }
 
     // ---------------------------------------------------------------- start screen and settings
@@ -320,7 +406,7 @@ public class SetupActivity extends Activity {
         File asked = new File(files, "home_icon_offered");
         if (asked.exists()) return;
         // a personal build already has the game's icon as its own (assets/personal_build): nothing to offer
-        try { getAssets().open("personal_build").close(); return; } catch (Exception ignored) { }
+        try { getAssets().open("personal_build").close(); return; } catch (Exception notPersonal) { } // the usual case
         try {
             asked.createNewFile();
             ShortcutManager sm = getSystemService(ShortcutManager.class);
@@ -332,7 +418,8 @@ public class SetupActivity extends Activity {
                 .setIntent(launch)
                 .build();
             sm.requestPinShortcut(info, null);
-        } catch (Exception ignored) {
+        } catch (Exception e) { // only an offer: the app's own icon is still there
+            android.util.Log.w("FSRecomp", "home screen icon: " + e);
         }
     }
 
@@ -364,9 +451,12 @@ public class SetupActivity extends Activity {
         }
 
         private void set(int chosen) {
+            String v = values.get(chosen);
+            if (!settings.set(key, quoted ? "\"" + v + "\"" : v)) {
+                message(getString(R.string.settings_title), getString(R.string.settings_not_saved, settings.problem()));
+                return;
+            }
             index = chosen;
-            String v = values.get(index);
-            settings.set(key, quoted ? "\"" + v + "\"" : v);
             value.setText(names.get(index));
             if (settingsHelp != null) settingsHelp.setText(settingsHelpText());
         }
@@ -492,8 +582,11 @@ public class SetupActivity extends Activity {
             .setMessage(getString(R.string.reset_message))
             .setPositiveButton(getString(R.string.reset_confirm), (d, w) -> {
                 File dir = achievementsDir();
-                new File(dir, "unlocked.txt").delete();
-                new File(dir, "unlocked.txt.new").delete();
+                for (File f : new File[] { new File(dir, "unlocked.txt"), new File(dir, "unlocked.txt.new") })
+                    if (f.exists() && !f.delete()) {
+                        message(getString(R.string.reset_title), getString(R.string.reset_failed, f.getPath()));
+                        return;
+                    }
                 android.widget.Toast.makeText(this, getString(R.string.reset_done), android.widget.Toast.LENGTH_SHORT).show();
             })
             .setNegativeButton(getString(R.string.cancel), null)
@@ -535,22 +628,36 @@ public class SetupActivity extends Activity {
         newScreen();
         File dir = achievementsDir();
         java.util.Map<Integer, Long> unlocked = new java.util.HashMap<>();
-        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(new File(dir, "unlocked.txt")))) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                String[] p = line.trim().split("\\s+");
-                if (p.length >= 2) unlocked.put(Integer.parseInt(p[0]), Long.parseLong(p[1]));
+        String unreadable = null;
+        File unlockedFile = new File(dir, "unlocked.txt");
+        if (unlockedFile.isFile()) { // none yet until the first one
+            try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(unlockedFile))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String[] p = line.trim().split("\\s+");
+                    try {
+                        if (p.length >= 2) unlocked.put(Integer.parseInt(p[0]), Long.parseLong(p[1]));
+                    } catch (NumberFormatException badLine) { // one bad line costs only that achievement
+                        android.util.Log.w("FSRecomp", "unlocked.txt: " + line);
+                    }
+                }
+            } catch (Exception e) {
+                unreadable = DiscException.about(unlockedFile.getPath(), e);
             }
-        } catch (Exception ignored) {
         }
         org.json.JSONArray list = null;
-        try (FileInputStream in = new FileInputStream(new File(dir, "list.json"))) {
-            byte[] data = new byte[(int) new File(dir, "list.json").length()];
-            int n = 0;
-            while (n < data.length) { int r = in.read(data, n, data.length - n); if (r < 0) break; n += r; }
-            list = new org.json.JSONArray(new String(data, 0, n, java.nio.charset.StandardCharsets.UTF_8));
-        } catch (Exception ignored) {
+        File listFile = new File(dir, "list.json");
+        if (listFile.isFile()) { // written by the game at its first start
+            try (FileInputStream in = new FileInputStream(listFile)) {
+                byte[] data = new byte[(int) listFile.length()];
+                int n = 0;
+                while (n < data.length) { int r = in.read(data, n, data.length - n); if (r < 0) break; n += r; }
+                list = new org.json.JSONArray(new String(data, 0, n, java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                unreadable = DiscException.about(listFile.getPath(), e);
+            }
         }
+        if (unreadable != null) message(getString(R.string.achievements), getString(R.string.achievements_unreadable, unreadable));
 
         LinearLayout layout = column();
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -721,8 +828,11 @@ public class SetupActivity extends Activity {
             ((Button) v).setText(languageText());
         })), menuWidth());
         Button choose = button(getString(R.string.setup_choose), v -> giveDisc());
+        Button folder = button(getString(R.string.setup_choose_folder), v -> pickFolder(PICK_FOLDER));
+        layout.addView(sideBySide(menuWidth(), choose, folder), new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
         Button quit = button(getString(R.string.quit), v -> finish());
-        layout.addView(sideBySide(menuWidth(), choose, quit), new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
+        quit.setGravity(Gravity.CENTER);
+        addButton(layout, quit, menuWidth());
         setContentView(scrolling(layout));
         select(menu.indexOf(choose));
     }
@@ -740,15 +850,17 @@ public class SetupActivity extends Activity {
             .show();
     }
 
-    /** A disc image already copied into the app's own folder (with a PC over USB) is used as it is. */
+    /** A disc image (or a ZIP) already copied into the app's own folder (with a PC over USB) is used as it is. */
     private void giveDisc() {
         File[] list = files.listFiles();
         if (list != null)
-            for (File f : list)
-                if (f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".iso")) {
-                    install(Uri.fromFile(f));
+            for (File f : list) {
+                String name = f.getName().toLowerCase(Locale.ROOT);
+                if (f.isFile() && (name.endsWith(".iso") || name.endsWith(".zip"))) {
+                    install(Uri.fromFile(f), false);
                     return;
                 }
+            }
         pickFile(PICK_ISO);
     }
 
@@ -770,6 +882,7 @@ public class SetupActivity extends Activity {
                 .setTitle(chosen.name)
                 .setMessage(R.string.language_add_text)
                 .setPositiveButton(R.string.setup_choose, (d, w) -> pickFile(PICK_ISO_FOR_LANGUAGE))
+                .setNeutralButton(R.string.setup_choose_folder, (d, w) -> pickFolder(PICK_FOLDER_FOR_LANGUAGE))
                 .setNegativeButton(R.string.cancel, null)
                 .show();
         }));
@@ -807,7 +920,18 @@ public class SetupActivity extends Activity {
         try {
             startActivityForResult(i, request);
         } catch (ActivityNotFoundException e) {
-            android.widget.Toast.makeText(this, R.string.no_file_picker, android.widget.Toast.LENGTH_LONG).show();
+            message(getString(R.string.setup_failed), getString(R.string.no_file_picker));
+        }
+    }
+
+    /** Android's folder picker, for the files of the disc already taken out of it. */
+    private void pickFolder(int request) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS);
+        try {
+            startActivityForResult(i, request);
+        } catch (ActivityNotFoundException e) {
+            message(getString(R.string.setup_failed), getString(R.string.no_folder_picker));
         }
     }
 
@@ -823,29 +947,34 @@ public class SetupActivity extends Activity {
             if (resultCode != RESULT_OK || data == null || data.getData() == null) { showSettings(); return; }
             final Uri uri = data.getData();
             new Thread(() -> {
-                String name = null, error = null;
-                try { name = GpuDriver.install(this, uri); } catch (Exception e) { error = e.getMessage(); }
-                final String n = name, err = error;
+                String name = null;
+                GpuDriver.Problem problem = null;
+                try { name = GpuDriver.install(this, uri); } catch (GpuDriver.Problem p) { problem = p; }
+                final String n = name;
+                final GpuDriver.Problem err = problem;
                 runOnUiThread(() -> {
                     if (err == null) {
-                        new GameSettings(new File(files, "settings.toml")).set("gpu_driver", "\"custom\"");
+                        GameSettings settings = new GameSettings(new File(files, "settings.toml"));
+                        String text = getString(R.string.driver_installed_text, n);
+                        if (!settings.set("gpu_driver", "\"custom\"")) text += "\n\n" + getString(R.string.settings_not_saved, settings.problem());
                         new AlertDialog.Builder(this).setTitle(getString(R.string.driver_installed))
-                            .setMessage(getString(R.string.driver_installed_text, n))
+                            .setMessage(text)
                             .setPositiveButton(getString(R.string.ok), (d, w) -> showSettings()).show();
                     } else {
-                        new AlertDialog.Builder(this).setTitle(getString(R.string.driver_bad))
-                            .setMessage(err).setPositiveButton(getString(R.string.ok), (d, w) -> showSettings()).show();
+                        new AlertDialog.Builder(this).setTitle(getString(err.notADriver ? R.string.driver_bad : R.string.driver_failed))
+                            .setMessage(err.getMessage()).setPositiveButton(getString(R.string.ok), (d, w) -> showSettings()).show();
                     }
                 });
             }).start();
             return;
         }
         boolean picked = resultCode == RESULT_OK && data != null && data.getData() != null;
-        if (requestCode == PICK_ISO) {
-            if (picked) install(data.getData());
+        boolean folder = requestCode == PICK_FOLDER || requestCode == PICK_FOLDER_FOR_LANGUAGE;
+        if (requestCode == PICK_ISO || requestCode == PICK_FOLDER) {
+            if (picked) install(data.getData(), folder);
             else askForIso();
-        } else if (requestCode == PICK_ISO_FOR_LANGUAGE) {
-            if (picked) addLanguage(data.getData());
+        } else if (requestCode == PICK_ISO_FOR_LANGUAGE || requestCode == PICK_FOLDER_FOR_LANGUAGE) {
+            if (picked) addLanguage(data.getData(), folder);
             else showSettings();
         }
     }
@@ -872,73 +1001,120 @@ public class SetupActivity extends Activity {
     }
 
     private void onUnpacked(long done, long total) {
+        onProgress(done, total, R.string.unpacking);
+    }
+
+    /** A packed disc image is unpacked while it is checked: that takes a while before copying starts. */
+    private void onReading(long done, long total) {
+        onProgress(done, total, R.string.reading_zip);
+    }
+
+    private void onProgress(long done, long total, int words) {
         final int permille = total > 0 ? (int) (done * 1000 / total) : 0;
         if (permille == lastPermille) return;
         lastPermille = permille;
-        runOnUiThread(() -> {
-            bar.setProgress(permille);
-            text.setText(getString(R.string.unpacking, permille / 10));
+        final SetupActivity screen = shown; // the screen in front, which may be newer than the one that started the copy
+        if (screen == null) return;
+        screen.runOnUiThread(() -> {
+            if (screen.bar == null) return;
+            screen.bar.setProgress(permille);
+            screen.text.setText(screen.getString(words, permille / 10));
         });
     }
 
-    private boolean unpacking;
+    /** A copy is running in this process; it outlives the screen that started it. */
+    private static volatile boolean unpacking;
+    /** The screen the player has in front, or null between screens. */
+    private static volatile SetupActivity shown;
+    /** How a copy ended, kept when no screen was there to tell it: the next one tells it. */
+    private static volatile Consumer<SetupActivity> undelivered;
 
     /** Work with the player's disc image. Returns what went wrong, in the player's language, or null. */
     private interface DiscWork { String run() throws Exception; }
 
     /** Runs it away from the screen, which shows the progress and stays on. */
-    private void workWithDisc(DiscWork work, Runnable done, Consumer<String> failed) {
+    private void workWithDisc(DiscWork work, Consumer<SetupActivity> done, BiConsumer<SetupActivity, String> failed) {
         showProgress();
         unpacking = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // Step 38: the screen stays on while unpacking
         new Thread(() -> {
             final String error = errorOf(work);
-            runOnUiThread(() -> {
+            deliver(screen -> {
                 unpacking = false;
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (error == null) done.run();
-                else failed.accept(error);
+                screen.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (error == null) done.accept(screen);
+                else failed.accept(screen, error);
             });
         }).start();
+    }
+
+    /** Tells the end of a copy on the screen in front; with none (or one being closed), on the next one. */
+    private static void deliver(Consumer<SetupActivity> result) {
+        final SetupActivity screen = shown;
+        if (screen == null) {
+            undelivered = result;
+            return;
+        }
+        screen.runOnUiThread(() -> {
+            if (screen.isDestroyed() || screen != shown) deliver(result);
+            else result.accept(screen);
+        });
     }
 
     private String errorOf(DiscWork work) {
         try {
             return work.run();
-        } catch (IsoUnpacker.DiscException e) {
-            return getString(messageFor(e.problem));
+        } catch (DiscException e) {
+            android.util.Log.w("FSRecomp", "the player's copy: " + e.getMessage());
+            return messageFor(e);
         } catch (Exception e) {
-            android.util.Log.e("FSRecomp", "disc image failed", e);
-            return getString(R.string.error_other, e.getMessage());
+            android.util.Log.e("FSRecomp", "the player's copy", e);
+            return describe(e);
         }
     }
 
-    private void install(Uri disc) {
-        workWithDisc(() -> installNow(disc), this::showUnpacked, error -> showDiscError(error, PICK_ISO));
+    /** Any other failure, with the system's own words for the exact cause. */
+    private String describe(Exception e) {
+        String why = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        if (e instanceof SecurityException) return getString(R.string.error_permission, why);
+        if (e instanceof java.io.FileNotFoundException) return getString(R.string.error_cannot_open, why);
+        if (why.contains("ENOSPC")) return getString(R.string.error_write, why);
+        return getString(R.string.error_other, why);
     }
 
-    private void addLanguage(Uri disc) {
-        workWithDisc(() -> addLanguageNow(disc), this::showLanguageAdded, error -> showDiscError(error, PICK_ISO_FOR_LANGUAGE));
+    private void install(Uri disc, boolean folder) {
+        workWithDisc(() -> installNow(disc, folder), SetupActivity::showUnpacked, (screen, error) -> screen.showDiscError(error, false));
+    }
+
+    private void addLanguage(Uri disc, boolean folder) {
+        workWithDisc(() -> addLanguageNow(disc, folder), SetupActivity::showLanguageAdded, (screen, error) -> screen.showDiscError(error, true));
     }
 
     private File settingsFile() {
         return new File(files, "settings.toml");
     }
 
-    private void chooseFirstSettings() {
-        FirstSetup.chooseSettings(this, settingsFile(), GameFiles.bestFor(phoneLanguage(), GameFiles.installed(gameDir)));
+    /** Why the first settings could not be written, or null. */
+    private String chooseFirstSettings() {
+        return FirstSetup.chooseSettings(this, settingsFile(), GameFiles.bestFor(phoneLanguage(), GameFiles.installed(gameDir)));
     }
 
-    private String installNow(Uri disc) throws Exception {
+    /** Said with "the game is ready": the settings file could not be written, so the game starts with its defaults. */
+    private static volatile String afterSetup; // static: told by whichever screen is in front when the copy ends
+
+    private String installNow(Uri disc, boolean folder) throws Exception {
         final File marker = new File(files, "unpack_incomplete");
-        marker.createNewFile();
+        if (!marker.createNewFile() && !marker.isFile())
+            return getString(R.string.error_write, DiscException.about(marker.getPath(), new java.io.IOException("cannot create")));
         boolean whole = false;
         try {
-            String error = copyFromDisc(disc, GameFiles.toPlayIn(language));
-            whole = error == null;
-            if (!whole) return error;
-            chooseFirstSettings();
-            playIn(language);
+            String error = copyFromDisc(disc, folder, GameFiles.toPlayIn(language));
+            if (error != null) return error;
+            GameFiles.checkInstalled(gameDir); // what was written is what the game reads: a file that came out short is told now
+            whole = true;
+            String settingsProblem = chooseFirstSettings();
+            if (settingsProblem == null) settingsProblem = playIn(language);
+            afterSetup = settingsProblem;
             return null;
         } finally {
             if (!whole) deleteTree(gameDir); // a second try needs the space
@@ -946,44 +1122,70 @@ public class SetupActivity extends Activity {
         }
     }
 
-    private String addLanguageNow(Uri disc) throws Exception {
-        String error = copyFromDisc(disc, GameFiles.toAdd(language));
-        if (error == null) playIn(language);
-        return error;
+    private String addLanguageNow(Uri disc, boolean folder) throws Exception {
+        String error = copyFromDisc(disc, folder, GameFiles.toAdd(language));
+        if (error != null) return error;
+        GameFiles.checkInstalled(gameDir);
+        afterSetup = playIn(language);
+        return null;
     }
 
-    private void playIn(GameFiles.Language chosen) {
-        new GameSettings(settingsFile()).set("language", chosen.number);
+    /** Why the language could not be saved, or null. */
+    private String playIn(GameFiles.Language chosen) {
+        GameSettings settings = new GameSettings(settingsFile());
+        return settings.set("language", chosen.number) ? null : settings.problem();
     }
 
-    /** Checks the disc image and copies those files of it. */
-    private String copyFromDisc(Uri disc, Predicate<String> wanted) throws Exception {
-        try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(disc, "r");
-             FileInputStream in = new FileInputStream(pfd.getFileDescriptor())) {
-            IsoUnpacker iso = new IsoUnpacker(in.getChannel(), wanted);
-            if (!iso.isSupportedGame()) return getString(R.string.error_other_game);
-            long free = new StatFs(files.getPath()).getAvailableBytes();
-            if (free < iso.size())
-                return getString(R.string.error_space, Formatter.formatFileSize(this, iso.size()), Formatter.formatFileSize(this, free));
-            iso.unpack(gameDir, this::onUnpacked);
-            return null;
+    /** Checks the player's copy (a disc image, a ZIP or a folder) and copies those files of it. */
+    private String copyFromDisc(Uri disc, boolean folder, Predicate<String> wanted) throws Exception {
+        if (folder) return copyFrom(new LooseFiles(DocumentFolder.files(getContentResolver(), disc), wanted));
+        ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(disc, "r");
+        if (pfd == null) return getString(R.string.error_cannot_open, disc.getLastPathSegment());
+        try (ParcelFileDescriptor open = pfd; FileInputStream in = new FileInputStream(open.getFileDescriptor())) {
+            return copyFrom(GameCopy.open(in.getChannel(), wanted, this::onReading));
         }
     }
 
-    private static int messageFor(IsoUnpacker.Problem problem) {
-        switch (problem) {
-            case NOT_A_DISC: return R.string.error_not_a_disc;
-            case COMPRESSED: return R.string.error_compressed;
-            case TRUNCATED: return R.string.error_truncated;
-            default: return R.string.error_damaged;
+    private String copyFrom(GameCopy copy) throws Exception {
+        copy.check();
+        long free = new StatFs(files.getPath()).getAvailableBytes();
+        if (free < copy.size())
+            return getString(R.string.error_space, Formatter.formatFileSize(this, copy.size()), Formatter.formatFileSize(this, free));
+        copy.unpack(gameDir, this::onUnpacked);
+        return null;
+    }
+
+    /** What is wrong with the player's copy, in their language and with the file it is about. */
+    private String messageFor(DiscException e) {
+        String d = e.detail;
+        switch (e.problem) {
+            case NOT_A_DISC: return getString(R.string.error_not_a_disc) + (d.isEmpty() ? "" : " (" + d + ")");
+            case COMPRESSED: return getString(R.string.error_compressed);
+            case TRUNCATED: return d.isEmpty() ? getString(R.string.error_truncated) : getString(R.string.error_truncated_file, d);
+            case OTHER_GAME: return getString(R.string.error_other_game);
+            case MISSING_FILE: return getString(R.string.error_missing_file, d);
+            case WRONG_SIZE: return getString(R.string.error_wrong_size, d);
+            case ZIP_INCOMPLETE: return getString(R.string.error_zip_incomplete) + (d.isEmpty() ? "" : " (" + d + ")");
+            case ZIP_METHOD: return getString(R.string.error_zip_method, d);
+            case ZIP_ENCRYPTED: return getString(R.string.error_zip_encrypted);
+            case ZIP_DAMAGED: return getString(R.string.error_zip_damaged, d);
+            case ZIP_NOTHING: return getString(R.string.error_zip_nothing);
+            case FOLDER_NOTHING: return getString(R.string.error_folder_nothing);
+            case READ_FAILED: return getString(R.string.error_read, d);
+            case WRITE_FAILED: return getString(R.string.error_write, d);
+            case COPY_FAILED: return getString(R.string.error_copy, d);
+            default: return getString(R.string.error_damaged);
         }
     }
 
     private void showUnpacked() {
         showStart();
+        String text = getString(R.string.setup_done_text);
+        if (afterSetup != null) text += "\n\n" + getString(R.string.settings_not_saved, afterSetup);
+        afterSetup = null;
         new AlertDialog.Builder(this)
             .setTitle(R.string.setup_done)
-            .setMessage(R.string.setup_done_text)
+            .setMessage(text)
             .setPositiveButton(R.string.ok, null)
             .show();
     }
@@ -991,27 +1193,78 @@ public class SetupActivity extends Activity {
     /** A saved game keeps the voices it began with; only the game's own menu changes them. */
     private void showLanguageAdded() {
         showSettings();
+        String text = getString(R.string.language_added_text);
+        if (afterSetup != null) text = getString(R.string.settings_not_saved, afterSetup);
+        afterSetup = null;
         new AlertDialog.Builder(this)
             .setTitle(language.name)
-            .setMessage(R.string.language_added_text)
+            .setMessage(text)
             .setPositiveButton(R.string.ok, null)
             .show();
     }
 
-    private void showDiscError(String error, int request) {
-        if (request == PICK_ISO) askForIso();
-        else showSettings();
+    private void showDiscError(String error, boolean forLanguage) {
+        if (forLanguage) showSettings();
+        else askForIso();
         new AlertDialog.Builder(this)
             .setTitle(R.string.setup_failed)
             .setMessage(error)
-            .setPositiveButton(R.string.choose_another, (d, w) -> pickFile(request))
+            .setPositiveButton(R.string.setup_choose, (d, w) -> pickFile(forLanguage ? PICK_ISO_FOR_LANGUAGE : PICK_ISO))
+            .setNeutralButton(R.string.setup_choose_folder, (d, w) -> pickFolder(forLanguage ? PICK_FOLDER_FOR_LANGUAGE : PICK_FOLDER))
             .setNegativeButton(R.string.cancel, null)
             .show();
     }
 
+    /**
+     * Before the game starts: a file the game needs that went missing (or came out short when the folder was copied
+     * by cable) and a settings file it cannot read are said here, with their names, instead of a game that will not
+     * start or starts with other settings. Not when the game is already running (the player only goes back to it).
+     */
     private void startGame() {
+        if (!GameActivity.running && !checkedBeforePlaying) {
+            checkedBeforePlaying = true;
+            try {
+                GameFiles.checkInstalled(gameDir);
+            } catch (DiscException e) {
+                android.util.Log.w("FSRecomp", "before playing: " + e.getMessage());
+                AlertDialog.Builder ask = new AlertDialog.Builder(this)
+                    .setTitle(R.string.game_broken_title)
+                    .setMessage(messageFor(e) + "\n\n" + getString(R.string.game_broken_repair))
+                    .setPositiveButton(R.string.repair, (d, w) -> repair())
+                    .setNegativeButton(R.string.cancel, (d, w) -> checkedBeforePlaying = false);
+                // a file of another size may be a change the player made on purpose: they may still play
+                if (e.problem == DiscException.Problem.WRONG_SIZE) ask.setNeutralButton(R.string.play_anyway, (d, w) -> startGame());
+                ask.setCancelable(false).show();
+                return;
+            }
+            String settingsProblem = new GameSettings(settingsFile()).problem();
+            if (settingsProblem != null) {
+                new AlertDialog.Builder(this)
+                    .setTitle(R.string.settings_title)
+                    .setMessage(getString(R.string.settings_unreadable, settingsProblem))
+                    .setPositiveButton(R.string.play_anyway, (d, w) -> startGame())
+                    .setNegativeButton(R.string.cancel, (d, w) -> checkedBeforePlaying = false)
+                    .setCancelable(false)
+                    .show();
+                return;
+            }
+        }
         startActivity(new Intent(this, GameActivity.class));
         finish();
+    }
+
+    private boolean checkedBeforePlaying;
+
+    /** The game folder lacks something: the player gives their copy again, in the language they play in. */
+    private void repair() {
+        checkedBeforePlaying = false;
+        List<GameFiles.Language> installed = GameFiles.installed(gameDir);
+        if (!installed.isEmpty()) {
+            String playing = new GameSettings(settingsFile()).get("language", "");
+            language = GameFiles.bestFor(phoneLanguage(), installed);
+            for (GameFiles.Language l : installed) if (l.number.equals(playing)) language = l;
+        }
+        askForIso();
     }
 
     // ---------------------------------------------------------------- Step 39: a newer version, from the app itself
@@ -1039,6 +1292,7 @@ public class SetupActivity extends Activity {
         if (!anyway && (pendingUpdate != null || !Updater.due(this, new GameSettings(settingsFile())))) return;
         new Thread(() -> {
             Updater.Release found = null;
+            // the daily check stays quiet when offline (nothing the player asked for); "Look now" in Settings says why
             try { found = Updater.newer(this, anyway); } catch (Exception e) { android.util.Log.i("FSRecomp", "update check: " + e); }
             final Updater.Release r = found;
             runOnUiThread(() -> {
@@ -1058,7 +1312,8 @@ public class SetupActivity extends Activity {
                 found = Updater.newer(this, true);
                 says = found == null ? getString(R.string.update_none) : found.version;
             } catch (Exception e) {
-                says = getString(R.string.update_offline);
+                android.util.Log.w("FSRecomp", "update check", e);
+                says = Updater.describe(this, e);
             }
             final String text = says;
             final Updater.Release r = found;
@@ -1107,8 +1362,8 @@ public class SetupActivity extends Activity {
                 .setPositiveButton(R.string.update_allow_open, (d, w) -> {
                     try {
                         startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), ALLOW_INSTALLS);
-                    } catch (ActivityNotFoundException e) {
-                        android.widget.Toast.makeText(this, R.string.update_allow_text, android.widget.Toast.LENGTH_LONG).show();
+                    } catch (ActivityNotFoundException e) { // a phone without that screen: the player finds the switch by hand
+                        message(getString(R.string.update_allow_title), getString(R.string.update_allow_missing));
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)
@@ -1160,21 +1415,41 @@ public class SetupActivity extends Activity {
             @Override
             public void onReceive(Context c, Intent i) {
                 int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                String said = String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
-                    if (confirm != null) startActivity(confirm);
-                    return;
+                    try {
+                        if (confirm == null) throw new ActivityNotFoundException("no confirmation screen");
+                        startActivity(confirm);
+                        return;
+                    } catch (RuntimeException e) { // Android asked to confirm and gave no screen for it
+                        said = e.getMessage();
+                        status = PackageInstaller.STATUS_FAILURE_BLOCKED;
+                    }
                 }
                 if (status == PackageInstaller.STATUS_SUCCESS) return; // Android closes the app to update it
                 Updater.Release r = pendingUpdate;
                 if (r != null) showUpdate(r); else showStart();
+                // the player said no on Android's screen: nothing went wrong
                 if (status != PackageInstaller.STATUS_FAILURE_ABORTED)
-                    message(getString(R.string.update_failed_title), getString(R.string.update_failed, String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))));
+                    message(getString(R.string.update_failed_title), installFailure(status, said));
             }
         };
         IntentFilter filter = new IntentFilter(Updater.INSTALL_RESULT);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(installResult, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(installResult, filter);
+    }
+
+    /** Why Android did not install the update, by its status, with its own words. */
+    private String installFailure(int status, String said) {
+        switch (status) {
+            case PackageInstaller.STATUS_FAILURE_CONFLICT: return getString(R.string.update_conflict, said);
+            case PackageInstaller.STATUS_FAILURE_STORAGE: return getString(R.string.update_storage, said);
+            case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE: return getString(R.string.update_incompatible, said);
+            case PackageInstaller.STATUS_FAILURE_INVALID: return getString(R.string.update_invalid, said);
+            case PackageInstaller.STATUS_FAILURE_BLOCKED: return getString(R.string.update_blocked, said);
+            default: return getString(R.string.update_failed, said);
+        }
     }
 
     private void message(String title, String text) {
@@ -1183,6 +1458,7 @@ public class SetupActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (shown == this) shown = null;
         if (installResult != null) unregisterReceiver(installResult);
         super.onDestroy();
     }

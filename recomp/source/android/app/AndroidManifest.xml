@@ -30,7 +30,7 @@
             android:label="Forgotten Sands Mali"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/FsSetup"
-            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|uiMode"
+            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

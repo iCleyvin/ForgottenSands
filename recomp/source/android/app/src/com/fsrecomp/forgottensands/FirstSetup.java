@@ -25,15 +25,19 @@ final class FirstSetup {
         return sizeWithLines(Math.min(height, LIGHT_LINES), width, height);
     }
 
-    /** A driver without Vulkan 1.3 means an older or budget GPU: it starts with the light resolution. */
-    static void chooseSettings(Activity activity, File file, GameFiles.Language language) {
-        if (file.exists()) return; // the player's own choices
+    /**
+     * A driver without Vulkan 1.3 means an older or budget GPU: it starts with the light resolution. Returns why the
+     * settings file could not be written ("path: why"), or null.
+     */
+    static String chooseSettings(Activity activity, File file, GameFiles.Language language) {
+        if (file.exists()) return null; // the player's own choices
         GameSettings settings = new GameSettings(file);
-        settings.set("language", language.number);
-        settings.set("button_style", "\"auto\"");
-        if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_3)) return;
+        boolean saved = settings.set("language", language.number) && settings.set("button_style", "\"auto\"");
+        if (!saved || activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_3))
+            return settings.problem();
         Rect screen = activity.getWindowManager().getCurrentWindowMetrics().getBounds();
         int width = Math.max(screen.width(), screen.height()), height = Math.min(screen.width(), screen.height());
         settings.set("resolution", "\"" + lightResolution(width, height) + "\"");
+        return settings.problem();
     }
 }

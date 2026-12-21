@@ -46,13 +46,15 @@ public class GameActivity extends SDLActivity {
                     if (eq > 0 && !line.startsWith("#"))
                         Os.setenv(line.substring(0, eq).trim(), line.substring(eq + 1).trim(), true);
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) { // only test runs have this file: the log is enough
+                android.util.Log.w("FSRecomp", "env.txt: " + e);
             }
         }
         // Step 38d: Settings > GPU driver = custom: the game loads the installed driver package (see GpuDriver and
         // src/runtime/os/android_gpu_driver.cpp); without one it uses the system driver.
         if (dir != null && "custom".equals(new GameSettings(new File(dir, "settings.toml")).get("gpu_driver", "system"))) {
             GpuDriver.Info d = GpuDriver.installed(this);
+            if (d == null) driverNotice = getString(R.string.driver_gone);
             // a "trial" marker stays until the game has run 2 minutes with the custom driver (native code removes it);
             // still there = last time it froze or closed: back to the system driver, and the game says why
             File trial = new File(getFilesDir(), "gpu_driver_trial");
@@ -72,13 +74,22 @@ public class GameActivity extends SDLActivity {
                     String hooks = GpuDriver.hookDir(this); // libadrenotools' hook libraries, copied out of the APK
                     Os.setenv("FS_NATIVE_LIB_DIR", hooks != null ? hooks : getApplicationInfo().nativeLibraryDir + "/", true);
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                // the game then starts with the device's own driver: the player chose another one, so they are told
+                android.util.Log.e("FSRecomp", "custom GPU driver setup failed", e);
+                driverNotice = getString(R.string.driver_not_ready, e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }
         if (!MeterView.OFF.equals(meterDesign(dir))) {
-            try { Os.setenv("FS_METER", "1", true); } catch (Exception ignored) { } // the GPU is timed only for the meter
+            // setenv only fails with a malformed name; without it the meter shows no GPU share, nothing else
+            try { Os.setenv("FS_METER", "1", true); } catch (Exception e) { android.util.Log.w("FSRecomp", "FS_METER: " + e); }
         }
         super.onCreate(savedInstanceState);
+        if (mBrokenLibraries) { // SDL could not load the engine and shows its own English box: ours goes on top
+            showLibraryProblem();
+            return;
+        }
+        if (driverNotice != null) android.widget.Toast.makeText(this, driverNotice, android.widget.Toast.LENGTH_LONG).show();
         // the picture uses the whole screen, also next to the camera hole (the on-screen pad keeps clear of it)
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         running = true;
@@ -263,6 +274,78 @@ public class GameActivity extends SDLActivity {
     protected void onDestroy() {
         running = false;
         super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- why the game cannot go on
+
+    private String driverNotice;
+    private static String libraryProblem;
+
+    @Override
+    public void loadLibraries() {
+        try {
+            super.loadLibraries();
+        } catch (UnsatisfiedLinkError | RuntimeException e) {
+            libraryProblem = String.valueOf(e.getMessage());
+            throw e;
+        }
+    }
+
+    private void showLibraryProblem() {
+        String why = libraryProblem != null ? libraryProblem : "SDL";
+        new android.app.AlertDialog.Builder(this, R.style.FsDialog) // opaque, as in the setup: SDL's own box may be under it
+            .setTitle(R.string.problem_title)
+            .setMessage(getString(R.string.library_problem, why) + reportHint())
+            .setPositiveButton(R.string.ok, (d, w) -> finish())
+            .setCancelable(false)
+            .show();
+    }
+
+    /** Where the game's log is, to report a problem with it. */
+    private String reportHint() {
+        File dir = getExternalFilesDir(null);
+        return getString(R.string.problem_report, dir != null ? dir.getPath() : "Android/data/" + getPackageName() + "/files");
+    }
+
+    /**
+     * Called by the engine (os/android_problem.cpp) from its own thread when it has to stop, or has to warn: says why in
+     * the player's language, with the exact cause it gives in {@code detail}, and waits for OK. {@code code}: memory,
+     * files, version, xex, gpu, gpu_fatal, driver (only a warning). Kept by name: the engine looks it up at run time.
+     */
+    public void problem(String code, String detail) {
+        final boolean warning = "driver".equals(code);
+        final String text = problemText(code, detail) + (warning ? "" : reportHint());
+        android.util.Log.e("FSRecomp", "problem " + code + ": " + detail);
+        final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
+        runOnUiThread(() -> {
+            try {
+                new android.app.AlertDialog.Builder(this, R.style.FsDialog) // opaque, as in the setup: SDL's own box may be under it
+                    .setTitle(warning ? R.string.problem_driver_title : R.string.problem_title)
+                    .setMessage(text)
+                    .setPositiveButton(R.string.ok, null)
+                    .setOnDismissListener(d -> closed.countDown())
+                    .setCancelable(false)
+                    .show();
+            } catch (RuntimeException e) { // the activity is already gone: nobody to tell, and nobody to wait for
+                android.util.Log.e("FSRecomp", "problem dialog", e);
+                closed.countDown();
+            }
+        });
+        if (Looper.myLooper() == Looper.getMainLooper()) return; // waiting here would stop the dialog itself
+        try { closed.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    private String problemText(String code, String detail) {
+        switch (code) {
+            case "memory": return getString(R.string.problem_memory, detail);
+            case "files": return getString(R.string.problem_files, detail);
+            case "version": return getString(R.string.problem_version, detail);
+            case "xex": return getString(R.string.problem_xex, detail);
+            case "gpu": return getString(R.string.problem_gpu, detail);
+            case "gpu_fatal": return getString(R.string.problem_gpu_fatal, detail);
+            case "driver": return getString(R.string.problem_driver, detail);
+            default: return detail;
+        }
     }
 
     @Override
