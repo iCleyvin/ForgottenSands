@@ -20,8 +20,16 @@ Lo afinamos en un móvil de gama baja, no en uno caro: un Helio G99 con una Mali
 que conocemos pasó de unos 15 a 27 fps **con todos los efectos puestos**. Lo logramos quitando trabajo inútil, y
 más abajo están los cambios de velocidad con los fps que dio cada uno en ese móvil.
 
-**¿Tienes un móvil con Mali? Pruébalo y [cuéntanos cómo te va](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), bien o mal.** Solo lo hemos
-probado en un teléfono, así que cada informe ayuda.
+### Móviles probados
+
+| Móvil | Procesador y GPU | Android | Resolución | Cómo va | Probado por |
+|---|---|---|---|---|---|
+| Tecno Pova 5 | Helio G99, Mali-G57 MC2 | 14 | 854x480 | de 21 a 35 fps según la zona | nosotros |
+| POCO X6 Pro | Dimensity 8300 Ultra, Mali-G615 | 16 | 2001x900 | unos 50 fps en los primeros minutos | nosotros |
+| Infinix GT 20 Pro | Dimensity 8200 Ultimate, Mali-G610 MC6 | 16 | 900p | 30 fps, se juega bien; algo más lento en zonas pesadas | un jugador ([#17](https://github.com/iCleyvin/ForgottenSands/issues/17)) |
+
+**¿Tienes un móvil con Mali? Pruébalo y [cuéntanos cómo te va](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), bien o mal.** Cada informe
+entra en esta tabla y nos ayuda a arreglar el siguiente móvil.
 
 ## Instalar
 

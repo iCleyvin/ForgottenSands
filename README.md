@@ -19,8 +19,16 @@ We tune this on a budget phone, not on a flagship: a Helio G99 with a two-core M
 from about 15 to 27 fps **with every effect left on**. We got there by removing wasted work, and the
 speed changes are listed below with the fps each one gave on that phone.
 
-**Have a Mali phone? Try it and [tell us how it runs](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), good or bad.** We have only tested one
-phone, so every report helps.
+### Tested phones
+
+| Phone | Chip and GPU | Android | Resolution | How it runs | Tested by |
+|---|---|---|---|---|---|
+| Tecno Pova 5 | Helio G99, Mali-G57 MC2 | 14 | 854x480 | 21 to 35 fps depending on the place | us |
+| POCO X6 Pro | Dimensity 8300 Ultra, Mali-G615 | 16 | 2001x900 | about 50 fps in the first minutes | us |
+| Infinix GT 20 Pro | Dimensity 8200 Ultimate, Mali-G610 MC6 | 16 | 900p | 30 fps, plays well; a little slower in heavy areas | a player ([#17](https://github.com/iCleyvin/ForgottenSands/issues/17)) |
+
+**Have a Mali phone? Try it and [tell us how it runs](https://github.com/iCleyvin/ForgottenSands/issues/new/choose), good or bad.** Every report
+goes in this table and helps us fix the next phone.
 
 ## Install
 
