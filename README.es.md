@@ -33,16 +33,19 @@ entra en esta tabla y nos ayuda a arreglar el siguiente móvil.
 
 ## Instalar
 
-Necesitas un teléfono Android y la imagen de tu propio disco de Xbox 360 (`.iso`). No hace falta saber de informática.
+Necesitas un teléfono Android y tu propio disco de Xbox 360 del juego: su imagen (`.iso`), un `.zip` con esa imagen o una
+carpeta con los archivos del disco (`default.xex` y los demás). No hace falta saber de informática.
 
 1. **Instala la app.** En el teléfono, descarga `ForgottenSands-Mali.apk` de la [última versión](https://github.com/iCleyvin/ForgottenSands/releases/latest)
    y ábrelo. Android avisa de que no viene de Play Store: toca **Ajustes**, activa **Permitir de esta fuente** y vuelve atrás.
-2. **Pasa tu `.iso` al teléfono**, a la carpeta `Download` (en algunos se llama *Descargas*). Con el cable USB: desbloquea
+2. **Pasa tu juego al teléfono**, a la carpeta `Download` (en algunos se llama *Descargas*). Con el cable USB: desbloquea
    el teléfono, toca el aviso de USB y elige **Transferir archivos**. El teléfono aparece en *Este equipo* en Windows, o en el
-   administrador de archivos en Linux. Si tu copia está en un ZIP, 7z o RAR, descomprímela antes.
-3. **Abre Forgotten Sands Mali**, elige el idioma, toca **Elegir el archivo** y elige tu `.iso`. La app comprueba que es el
-   disco correcto y copia solo lo que hace falta para jugar en ese idioma. Tarda unos minutos, una sola vez.
-4. **Toca Jugar.** Ya puedes borrar el `.iso`.
+   administrador de archivos en Linux. Un ZIP se lee tal cual, sin descomprimirlo; un 7z o un RAR hay que descomprimirlo antes
+   (la app te lo dice si eliges uno).
+3. **Abre Forgotten Sands Mali**, elige el idioma, toca **Elegir un archivo** y elige tu `.iso` o tu `.zip` (o **Elegir una
+   carpeta** para los archivos del disco). La app comprueba que es el disco correcto y copia solo lo que hace falta para jugar en
+   ese idioma. Tarda unos minutos, una sola vez. Si algo está mal, la app te dice qué y en qué archivo, nunca un simple «falló».
+4. **Toca Jugar.** Ya puedes borrar tu copia de `Download`.
 
 | Necesita | |
 |---|---|
@@ -50,13 +53,13 @@ Necesitas un teléfono Android y la imagen de tu propio disco de Xbox 360 (`.iso
 | Procesador | De 64 bits, de 2018 en adelante aproximadamente (ARMv8.2) |
 | Gráficos | Vulkan 1.1. Hecho para Mali; otras GPU no están probadas |
 | Memoria | Probado con 8 GB. Con menos puede no alcanzar |
-| Espacio libre | 13 GB mientras se instala, contando el `.iso`; 5 GB después |
+| Espacio libre | 13 GB mientras se instala, contando tu copia; 5 GB después |
 
 **Si va lento**, entra en **Ajustes**, **Resolución** y elige la que termina en «para móviles modestos».
 Los teléfonos modestos ya empiezan con ella.
 
 **Idiomas**: español, inglés, francés, alemán, italiano y neerlandés. Para tener otro más, entra en **Ajustes**,
-**Añadir otro idioma**, y elige otra vez tu `.iso`. Una partida ya empezada conserva sus voces; se cambian en el menú principal
+**Añadir otro idioma**, y elige otra vez tu copia. Una partida ya empezada conserva sus voces; se cambian en el menú principal
 del juego, en **Opciones**, **Idioma de voz**.
 
 ### Jugar en el teléfono
