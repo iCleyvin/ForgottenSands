@@ -108,7 +108,8 @@ public final class TouchPadView extends View {
         buttons = new Btn[] { face[0], face[1], face[2], face[3], dpad[0], dpad[1], dpad[2], dpad[3],
             new Btn(LT, xbox ? "LT" : "L2", false), new Btn(LB, xbox ? "LB" : "L1", false),
             new Btn(RT, xbox ? "RT" : "R2", false), new Btn(RB, xbox ? "RB" : "R1", false),
-            new Btn(BACK, xbox ? "BACK" : "SELECT", false), new Btn(START, "START", false) };
+            // Step 40 (the tester could not find the upgrade menu behind "BACK"): SELECT in both styles, the name players know.
+            new Btn(BACK, "SELECT", false), new Btn(START, "START", false) };
         stroke.setStyle(Paint.Style.STROKE);
         fill.setStyle(Paint.Style.FILL);
         text.setTextAlign(Paint.Align.CENTER);
