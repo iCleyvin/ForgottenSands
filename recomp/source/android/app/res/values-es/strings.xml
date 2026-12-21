@@ -114,7 +114,7 @@
     <string name="update_allow_text">Android pregunta una vez si Forgotten Sands puede instalar sus propias actualizaciones. Activa «Permitir de esta fuente» y vuelve.</string>
     <string name="update_allow_open">Abrir el ajuste</string>
     <string name="update_downloading">Descargando la %1$s… %2$d %%</string>
-    <string name="update_confirm">Android te pedirá que lo confirmes. La app se cierra mientras se actualiza: ábrela otra vez después.</string>
+    <string name="update_confirm">Instalando. La app se cierra para actualizarse (la primera vez, Android te pide confirmarlo): ábrela otra vez después.</string>
     <string name="update_failed_title">La actualización no se instaló</string>
     <string name="update_failed">La actualización no se instaló: %1$s</string>
     <string name="update_bad_download">Lo descargado no es la versión publicada (su huella no coincide), así que no se instaló. Prueba más tarde.</string>

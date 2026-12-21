@@ -19,7 +19,7 @@ cp "$FS_ROOT/repo/LICENSE" "$FS_ROOT/repo/recomp/THIRD_PARTY.md" assets/licenses
 sed ${APP_LABEL:+-e "s|android:label=\"Forgotten Sands Mali\"|android:label=\"$APP_LABEL\"|"} -e '' "$A/app/AndroidManifest.xml" > AndroidManifest.xml
 "$BUILD_TOOLS/aapt2" compile --dir "$A/app/res" -o res_c/res.zip
 "$BUILD_TOOLS/aapt2" link -o base.apk -I "$PLATFORM_JAR" --manifest AndroidManifest.xml --java gen --custom-package com.fsrecomp.forgottensands -A assets res_c/res.zip \
-    --min-sdk-version 30 --target-sdk-version 34 ${DEBUGGABLE:+--debug-mode} ${APP_ID:+--rename-manifest-package "$APP_ID"}
+    --min-sdk-version 30 --target-sdk-version 34 ${DEBUGGABLE:+--debug-mode} ${APP_ID:+--rename-manifest-package "$APP_ID"} ${APP_VERSION_CODE:+--version-code "$APP_VERSION_CODE" --replace-version}
 echo "[apk] java"
 find "$SDL_JAVA" "$A/app/src" gen -name '*.java' > sources.txt
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -cp "$PLATFORM_JAR" -d classes @sources.txt
