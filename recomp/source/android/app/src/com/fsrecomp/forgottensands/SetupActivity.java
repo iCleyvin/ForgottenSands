@@ -2,6 +2,13 @@ package com.fsrecomp.forgottensands;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.content.pm.PackageInstaller;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.provider.Settings;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ShortcutInfo;
@@ -43,6 +50,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Step 37: the app's start screen. With the game files there (files/game/default.xex) it shows Play / Settings / Quit
@@ -57,7 +65,13 @@ public class SetupActivity extends Activity {
     private static final int PICK_ISO = 1;
     private static final int PICK_GPU_DRIVER = 2; // Step 38d
     private static final int PICK_ISO_FOR_LANGUAGE = 3;
-    private static final int SAND = 0xFFD8B060, PANEL = 0xFF2A2622;
+    private static final int ALLOW_INSTALLS = 4; // Step 39: Android's "install unknown apps" switch for this app
+    // Step 39 (the tester: "redesign it so it looks good, I don't like the badly fitted buttons"): one palette, and every
+    // size in dp, so that the screens keep their proportions from a 480-line screen to a 2712x1220 one.
+    private static final int NIGHT = 0xFF0D0B09, PANEL = 0xFF1A1511, LINE = 0xFF3B3127, SAND = 0xFFD8B060, INK = 0xFF140F08,
+        TEXT = 0xFFEDE4D3, MUTED = 0xFF9C8F7C;
+    /** A button in a row side by side: left / right moves between them. */
+    private static final Object SIDE_BY_SIDE = new Object();
 
     private TextView text;
     private ProgressBar bar;
@@ -94,12 +108,16 @@ public class SetupActivity extends Activity {
 
     // ---------------------------------------------------------------- start screen and settings
 
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
     private LinearLayout column() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER);
-        layout.setBackgroundColor(Color.BLACK);
-        layout.setPadding(96, 48, 96, 48);
+        layout.setBackgroundColor(NIGHT);
+        layout.setPadding(dp(24), dp(20), dp(24), dp(20));
         return layout;
     }
 
@@ -109,30 +127,52 @@ public class SetupActivity extends Activity {
         t.setTextColor(color);
         t.setTextSize(size);
         t.setGravity(Gravity.CENTER);
+        t.setLineSpacing(0, 1.15f);
         return t;
     }
 
-    private static GradientDrawable box(int fill, int stroke) {
+    /** Titles: a serif, the one classical touch of these screens. */
+    private TextView title(String s, float size) {
+        TextView t = label(s, size, SAND);
+        t.setTypeface(Typeface.create(Typeface.SERIF, Typeface.NORMAL));
+        t.setLetterSpacing(0.02f);
+        return t;
+    }
+
+    private GradientDrawable box(int fill, int stroke) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setCornerRadius(14);
-        if (stroke != 0) d.setStroke(4, stroke);
+        d.setCornerRadius(dp(10));
+        if (stroke != 0) d.setStroke(Math.max(1, dp(1)), stroke);
         return d;
+    }
+
+    /** Sand when chosen (controller) or pressed (finger), a dark panel otherwise. */
+    private StateListDrawable choice() {
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[] { android.R.attr.state_selected }, box(SAND, 0));
+        bg.addState(new int[] { android.R.attr.state_pressed }, box(SAND, 0));
+        bg.addState(new int[] {}, box(PANEL, LINE));
+        return bg;
+    }
+
+    private static ColorStateList onChoice(int normal) {
+        return new ColorStateList(new int[][] { { android.R.attr.state_selected }, { android.R.attr.state_pressed }, {} },
+            new int[] { INK, INK, normal });
     }
 
     private Button button(String s, View.OnClickListener click) {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextSize(19);
-        b.setPadding(40, 22, 40, 22);
-        StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[] { android.R.attr.state_selected }, box(SAND, 0));
-        bg.addState(new int[] { android.R.attr.state_pressed }, box(SAND, 0));
-        bg.addState(new int[] {}, box(PANEL, 0xFF4A443C));
-        b.setBackground(bg);
-        b.setTextColor(new ColorStateList(new int[][] { { android.R.attr.state_selected }, { android.R.attr.state_pressed }, {} },
-            new int[] { Color.BLACK, Color.BLACK, Color.WHITE }));
+        b.setTextSize(16);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        b.setMinHeight(dp(50));
+        b.setMinimumHeight(dp(50));
+        b.setPadding(dp(20), dp(10), dp(20), dp(10));
+        b.setBackground(choice());
+        b.setTextColor(onChoice(TEXT));
         b.setStateListAnimator(null);
         // the controller's choice is drawn as "selected" (Android's focus is not shown in touch mode, which is how the
         // app starts), moved by dispatchKeyEvent; a tap still clicks right away
@@ -142,7 +182,45 @@ public class SetupActivity extends Activity {
         return b;
     }
 
-    private final List<Button> menu = new ArrayList<>();
+    /** A setting: its name on the left, its value on the right, both in one row the controller chooses as a whole. */
+    private TextView settingRow(LinearLayout to, String name, String value, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(50));
+        row.setPadding(dp(20), dp(8), dp(20), dp(8));
+        row.setBackground(choice());
+        row.setOnClickListener(click);
+        TextView n = new TextView(this), v = new TextView(this);
+        n.setText(name);
+        n.setTextSize(16);
+        n.setTextColor(onChoice(TEXT));
+        v.setText(value);
+        v.setTextSize(15);
+        v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        v.setTextColor(onChoice(SAND));
+        v.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        n.setDuplicateParentStateEnabled(true);
+        v.setDuplicateParentStateEnabled(true);
+        row.addView(n, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f);
+        vp.leftMargin = dp(12);
+        row.addView(v, vp);
+        menu.add(row);
+        addButton(to, row, menuWidth());
+        return v;
+    }
+
+    /** The heading of a group of settings. */
+    private void section(LinearLayout to, String name) {
+        TextView t = label(name, 14, MUTED);
+        t.setGravity(Gravity.START);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setPadding(dp(4), dp(18), dp(4), dp(4));
+        to.addView(t, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private final List<View> menu = new ArrayList<>();
     private int sel;
 
     private void select(int i) {
@@ -150,64 +228,70 @@ public class SetupActivity extends Activity {
         sel = (i + menu.size()) % menu.size();
         for (int j = 0; j < menu.size(); j++) menu.get(j).setSelected(j == sel);
         // Step 37v: keep the controller's choice in view when the list scrolls (Settings on a phone)
-        final Button b = menu.get(sel);
-        b.post(() -> b.requestRectangleOnScreen(new Rect(0, -40, b.getWidth(), b.getHeight() + 40), false));
+        final View b = menu.get(sel);
+        b.post(() -> b.requestRectangleOnScreen(new Rect(0, -dp(24), b.getWidth(), b.getHeight() + dp(24)), false));
     }
 
     private void newScreen() {
         menu.clear();
         sel = 0;
+        padScroll = null;
+        onStartScreen = false;
     }
 
     /** Nine tenths of a small screen; on a large one, no wider than a line that is easy to read. */
     private int menuWidth() {
         android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
-        return Math.min(screen.widthPixels * 9 / 10, Math.round(640 * screen.density));
+        return Math.min(screen.widthPixels * 9 / 10, dp(620));
     }
 
-    private void addButton(LinearLayout to, Button b, int width) {
+    private void addButton(LinearLayout to, View b, int width) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 10, 0, 10);
+        lp.setMargins(0, dp(5), 0, dp(5));
         to.addView(b, lp);
     }
 
     private void showStart() {
         inSettings = false;
-        achScroll = null;
         newScreen();
-        LinearLayout layout = column(), buttons = layout, root = layout;
-        // Screens with few lines (480): the title on the left and the buttons on the right, so all of them fit
-        if (getResources().getDisplayMetrics().heightPixels < 720) {
-            root = new LinearLayout(this);
-            root.setBackgroundColor(Color.BLACK);
-            layout.setPadding(24, 16, 12, 16);
-            buttons = column();
-            buttons.setPadding(12, 16, 24, 16);
-            root.addView(layout, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
-            root.addView(buttons, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
-        }
-        final int width = root == layout ? 560 : LinearLayout.LayoutParams.MATCH_PARENT;
+        onStartScreen = true;
+        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
+        // the game on the left, what to do on the right: both halves centred, the buttons all of one width
+        LinearLayout root = new LinearLayout(this);
+        root.setBackgroundColor(NIGHT);
+        root.setGravity(Gravity.CENTER);
+        LinearLayout name = column(), buttons = column();
         // The game's own title image, read from the player's disc by the game at its first start (title_icon.png,
         // see XexWriteTitleImage) - nothing of the game ships with the app.
         Bitmap gameIcon = loadGameIcon();
         if (gameIcon != null) {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(gameIcon);
-            iv.setPadding(0, 0, 0, 20);
-            layout.addView(iv, new LinearLayout.LayoutParams(220, 240));
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(104), dp(104));
+            ip.bottomMargin = dp(14);
+            name.addView(iv, ip);
             offerHomeScreenIcon(gameIcon);
         }
-        layout.addView(label(getString(R.string.app_title), 30, SAND));
-        TextView sub = label(getString(R.string.tagline), 15, 0xFF9A9288);
-        sub.setPadding(0, 6, 0, 36);
-        layout.addView(sub);
+        name.addView(title(getString(R.string.app_title), 28));
+        TextView sub = label(getString(R.string.tagline), 14, MUTED);
+        sub.setPadding(0, dp(8), 0, 0);
+        name.addView(sub);
+        TextView version = label(getString(R.string.version_line, Updater.ownVersion(this)), 12, 0xFF6F6558);
+        version.setPadding(0, dp(10), 0, 0);
+        name.addView(version);
+        int half = Math.min(screen.widthPixels * 9 / 20, dp(400));
         Button play = button(getString(R.string.play), v -> startGame());
-        addButton(buttons, play, width);
-        addButton(buttons, button(getString(R.string.achievements), v -> showAchievements()), width);
-        addButton(buttons, button(getString(R.string.settings), v -> showSettings()), width);
-        addButton(buttons, button(getString(R.string.quit), v -> finish()), width);
+        addButton(buttons, play, half - dp(48));
+        if (pendingUpdate != null)
+            addButton(buttons, button(getString(R.string.update_button, pendingUpdate.version), v -> showUpdate(pendingUpdate)), half - dp(48));
+        addButton(buttons, button(getString(R.string.achievements), v -> showAchievements()), half - dp(48));
+        addButton(buttons, button(getString(R.string.settings), v -> showSettings()), half - dp(48));
+        addButton(buttons, button(getString(R.string.quit), v -> finish()), half - dp(48));
+        root.addView(name, new LinearLayout.LayoutParams(half, LinearLayout.LayoutParams.MATCH_PARENT));
+        root.addView(buttons, new LinearLayout.LayoutParams(half, LinearLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
         select(menu.indexOf(play));
+        checkForUpdate(false);
     }
 
     private Bitmap loadGameIcon() {
@@ -258,7 +342,7 @@ public class SetupActivity extends Activity {
         final boolean quoted;
         final List<String> values = new ArrayList<>(), names = new ArrayList<>();
         int index;
-        Button button;
+        TextView value;
 
         Option(String key, String title, boolean quoted, String fallback, String... valueNamePairs) {
             this.key = key; this.title = title; this.quoted = quoted;
@@ -267,8 +351,6 @@ public class SetupActivity extends Activity {
             index = values.indexOf(now);
             if (index < 0) { values.add(0, now); names.add(0, now + getString(R.string.from_file)); index = 0; }
         }
-
-        String text() { return title + ":   " + names.get(index); }
 
         void step(int d) { set((index + d + values.size()) % values.size()); }
 
@@ -285,13 +367,18 @@ public class SetupActivity extends Activity {
             index = chosen;
             String v = values.get(index);
             settings.set(key, quoted ? "\"" + v + "\"" : v);
-            button.setText(text());
+            value.setText(names.get(index));
             if (settingsHelp != null) settingsHelp.setText(settingsHelpText());
         }
     }
 
     private GameSettings settings;
     private TextView settingsHelp;
+
+    private void optionRow(LinearLayout layout, Option o) {
+        o.value = settingRow(layout, o.title, o.names.get(o.index), v -> o.choose());
+        menu.get(menu.size() - 1).setTag(o);
+    }
 
     private String customDriverName() {
         GpuDriver.Info d = GpuDriver.installed(this);
@@ -328,7 +415,7 @@ public class SetupActivity extends Activity {
 
     private void showSettings() {
         inSettings = true;
-        achScroll = null;
+        padScroll = null;
         newScreen();
         settings = new GameSettings(new File(files, "settings.toml"));
         Rect screen = getWindowManager().getCurrentWindowMetrics().getBounds();
@@ -374,31 +461,33 @@ public class SetupActivity extends Activity {
                 MeterView.SMALL, getString(R.string.meter_small),
                 MeterView.LINE, getString(R.string.meter_line),
                 MeterView.BOX, getString(R.string.meter_box)),
+            new Option("check_updates", getString(R.string.check_updates), false, "true",
+                "true", getString(R.string.updates_on_start),
+                "false", getString(R.string.updates_never)),
             // Step 38d: a custom Vulkan driver (Mesa Turnip) for Adreno 6xx devices, see GpuDriver
             new Option("gpu_driver", getString(R.string.gpu_driver), true, "system",
                 "system", getString(R.string.driver_system),
                 "custom", customDriverName()),
         };
+        Map<String, Option> byKey = new LinkedHashMap<>();
+        for (Option o : options) byKey.put(o.key, o);
         LinearLayout layout = column();
-        TextView head = label(getString(R.string.settings), 28, SAND);
-        head.setPadding(0, 0, 0, 24);
-        layout.setPadding(0, 48, 0, 48);
+        layout.setGravity(Gravity.CENTER_HORIZONTAL);
+        layout.setPadding(0, dp(24), 0, dp(24));
+        TextView head = title(getString(R.string.settings), 26);
+        head.setPadding(0, 0, 0, dp(4));
         layout.addView(head);
-        for (Option o : options) {
-            final Option opt = o;
-            o.button = button(o.text(), v -> opt.choose());
-            o.button.setTag(o);
-            o.button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            addButton(layout, o.button, menuWidth());
-            if (o.key.equals("language")) addLanguageButton(layout);
-        }
-        Button pick = button(GpuDriver.installed(this) == null ? getString(R.string.driver_choose) : getString(R.string.driver_replace), v -> {
-            pickFile(PICK_GPU_DRIVER);
-        });
-        pick.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        addButton(layout, pick, menuWidth());
+        section(layout, getString(R.string.section_picture));
+        for (String k : new String[] { "resolution", "fill_screen", "fps_limit", "antialiasing", "meter" }) optionRow(layout, byKey.get(k));
+        section(layout, getString(R.string.section_controls));
+        for (String k : new String[] { "button_style", "touch_controls", "touch_camera_speed", "touch_camera_invert", "vibration" }) optionRow(layout, byKey.get(k));
+        section(layout, getString(R.string.section_game));
+        optionRow(layout, byKey.get("language"));
+        addLanguageButton(layout);
+        optionRow(layout, byKey.get("gpu_driver"));
+        settingRow(layout, GpuDriver.installed(this) == null ? getString(R.string.driver_choose) : getString(R.string.driver_replace), "", v -> pickFile(PICK_GPU_DRIVER));
         // Step 38f (the tester): clears only the achievements' unlock file (user/achievements/unlocked.txt), never a save
-        Button reset = button(getString(R.string.reset_achievements), v -> new AlertDialog.Builder(this)
+        settingRow(layout, getString(R.string.reset_achievements), "", v -> new AlertDialog.Builder(this)
             .setTitle(getString(R.string.reset_title))
             .setMessage(getString(R.string.reset_message))
             .setPositiveButton(getString(R.string.reset_confirm), (d, w) -> {
@@ -409,12 +498,21 @@ public class SetupActivity extends Activity {
             })
             .setNegativeButton(getString(R.string.cancel), null)
             .show());
-        reset.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        addButton(layout, reset, menuWidth());
-        addButton(layout, button(getString(R.string.back), v -> showStart()), menuWidth());
-        settingsHelp = label(settingsHelpText(), 14, 0xFF9A9288);
-        settingsHelp.setPadding(0, 24, 0, 0);
-        layout.addView(settingsHelp);
+        section(layout, getString(R.string.section_updates));
+        optionRow(layout, byKey.get("check_updates"));
+        final TextView[] status = new TextView[1];
+        status[0] = settingRow(layout, getString(R.string.check_now), "", v -> {
+            status[0].setText(getString(R.string.update_looking));
+            checkNow(status[0]);
+        });
+        Button back = button(getString(R.string.back), v -> showStart());
+        back.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT);
+        bp.setMargins(0, dp(22), 0, dp(5));
+        layout.addView(back, bp);
+        settingsHelp = label(settingsHelpText(), 13, MUTED);
+        settingsHelp.setPadding(dp(8), dp(12), dp(8), 0);
+        layout.addView(settingsHelp, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
         // Step 37v (the tester, S26: "why no fps option"): the list is taller than a phone screen in landscape; centred and
         // not scrollable, its first and last options (Resolution, Frame rate ... Show frame rate) were cut off.
         setContentView(scrolling(layout));
@@ -423,7 +521,8 @@ public class SetupActivity extends Activity {
 
     // ---------------------------------------------------------------- Step 38f: achievements
 
-    private ScrollView achScroll; // the achievements list while it is shown (D-pad / stick up-down scrolls it)
+    private ScrollView padScroll; // a list the D-pad / stick up-down scrolls (achievements, what a new version brings)
+    private boolean onStartScreen;
 
     /** user/achievements: list.json + icons/ (written by the game at every start from the player's own default.xex)
      *  and unlocked.txt ("id TAB unix time" lines, written by the game when one is unlocked). */
@@ -455,14 +554,15 @@ public class SetupActivity extends Activity {
 
         LinearLayout layout = column();
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView head = label(getString(R.string.achievements), 28, SAND);
+        TextView head = title(getString(R.string.achievements), 26);
         layout.addView(head);
         Button back = button(getString(R.string.back), v -> showStart());
         if (list == null || list.length() == 0) {
-            TextView t = label(getString(R.string.achievements_empty), 17, Color.WHITE);
-            t.setPadding(0, 40, 0, 40);
+            TextView t = label(getString(R.string.achievements_empty), 16, TEXT);
+            t.setPadding(0, dp(24), 0, dp(24));
             layout.addView(t);
-            addButton(layout, back, 560);
+            back.setGravity(Gravity.CENTER);
+            addButton(layout, back, dp(280));
             setContentView(layout);
             select(0);
             return;
@@ -483,20 +583,21 @@ public class SetupActivity extends Activity {
                 if (when != null) { got++; gsGot += g; }
                 rows.addView(achievementRow(dir, a, when, g, date));
             }
-        TextView sum = label(getString(R.string.achievements_total, got, total, gsGot, gs), 16, 0xFFB8B0A4);
-        sum.setPadding(0, 6, 0, 14);
+        TextView sum = label(getString(R.string.achievements_total, got, total, gsGot, gs), 15, MUTED);
+        sum.setPadding(0, dp(4), 0, dp(10));
         layout.addView(sum);
-        addButton(layout, back, 560);
+        back.setGravity(Gravity.CENTER);
+        addButton(layout, back, dp(280));
         Rect screen = getWindowManager().getCurrentWindowMetrics().getBounds();
-        int width = Math.min(1200, Math.max(screen.width(), screen.height()) - 2 * 96);
+        int width = Math.min(dp(720), Math.max(screen.width(), screen.height()) - dp(48));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = 14;
+        rlp.topMargin = dp(10);
         layout.addView(rows, rlp);
-        achScroll = new ScrollView(this);
-        achScroll.setFillViewport(true);
-        achScroll.setBackgroundColor(Color.BLACK);
-        achScroll.addView(layout, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        setContentView(achScroll);
+        padScroll = new ScrollView(this);
+        padScroll.setFillViewport(true);
+        padScroll.setBackgroundColor(NIGHT);
+        padScroll.addView(layout, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        setContentView(padScroll);
         menu.get(0).setSelected(true);
     }
 
@@ -505,8 +606,8 @@ public class SetupActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(box(open ? 0xFF33291C : 0xFF1A1816, open ? 0xFF8A6A30 : 0));
-        row.setPadding(16, 12, 24, 12);
+        row.setBackground(box(open ? 0xFF2B2217 : PANEL, open ? 0xFF8A6A30 : LINE));
+        row.setPadding(dp(12), dp(10), dp(16), dp(10));
         ImageView iv = new ImageView(this);
         String icon = a.optString("icon", "");
         Bitmap b = icon.isEmpty() || "null".equals(icon) ? null : BitmapFactory.decodeFile(new File(dir, icon).getAbsolutePath());
@@ -517,15 +618,15 @@ public class SetupActivity extends Activity {
             iv.setColorFilter(new android.graphics.ColorMatrixColorFilter(m));
             iv.setImageAlpha(110);
         }
-        row.addView(iv, new LinearLayout.LayoutParams(96, 96));
+        row.addView(iv, new LinearLayout.LayoutParams(dp(48), dp(48)));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(24, 0, 16, 0);
+        texts.setPadding(dp(14), 0, dp(10), 0);
         boolean secret = a.optBoolean("secret") && !open;
         TextView name = new TextView(this);
         name.setText(secret ? getString(R.string.secret) : a.optString("name"));
-        name.setTextColor(open ? SAND : 0xFFE0DAD0);
-        name.setTextSize(17);
+        name.setTextColor(open ? SAND : TEXT);
+        name.setTextSize(16);
         TextView desc = new TextView(this);
         String d = secret ? getString(R.string.secret_hint) : a.optString("description");
         if (open) d += "\n" + getString(R.string.unlocked_on, date.format(new java.util.Date(when * 1000)));
@@ -538,10 +639,10 @@ public class SetupActivity extends Activity {
         TextView gt = new TextView(this);
         gt.setText(g + " G");
         gt.setTextColor(open ? SAND : 0xFF8A847C);
-        gt.setTextSize(17);
+        gt.setTextSize(15);
         row.addView(gt);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 6, 0, 6);
+        lp.setMargins(0, dp(4), 0, dp(4));
         row.setLayoutParams(lp);
         return row;
     }
@@ -552,8 +653,8 @@ public class SetupActivity extends Activity {
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         // the achievements list: up / down scrolls it (A = Back, B = back)
-        if (achScroll != null && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN)) {
-            if (down) achScroll.smoothScrollBy(0, k == KeyEvent.KEYCODE_DPAD_DOWN ? 260 : -260);
+        if (padScroll != null && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            if (down) padScroll.smoothScrollBy(0, k == KeyEvent.KEYCODE_DPAD_DOWN ? 260 : -260);
             return true;
         }
         if (k == KeyEvent.KEYCODE_BUTTON_A) {
@@ -573,6 +674,10 @@ public class SetupActivity extends Activity {
             if (down && e.getRepeatCount() == 0 && f != null) f.performClick();
             if (f != null) return true;
         }
+        if ((k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) && f != null && f.getTag() == SIDE_BY_SIDE) {
+            if (down) select(sel + (k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1));
+            return true;
+        }
         if ((k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) && f != null && f.getTag() instanceof Option) {
             if (down) ((Option) f.getTag()).step(k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
             return true;
@@ -583,6 +688,7 @@ public class SetupActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (unpacking) return; // leaving would cut the installation off
+        if (updating != null) { updating.set(true); return; } // B while downloading: cancel, the screen goes back by itself
         if (inSettings) showStart();
         else finish();
     }
@@ -604,10 +710,10 @@ public class SetupActivity extends Activity {
     private void askForIso() {
         newScreen();
         LinearLayout layout = column();
-        layout.setPadding(0, 16, 0, 16);
-        layout.addView(label(getString(R.string.setup_title), 26, SAND));
-        TextView steps = label(getString(R.string.setup_text), 17, Color.WHITE);
-        steps.setPadding(0, 16, 0, 16);
+        layout.setPadding(0, dp(16), 0, dp(16));
+        layout.addView(title(getString(R.string.setup_title), 26));
+        TextView steps = label(getString(R.string.setup_text), 16, TEXT);
+        steps.setPadding(dp(4), dp(12), dp(4), dp(12));
         steps.setGravity(Gravity.START);
         layout.addView(steps, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
         addButton(layout, button(languageText(), v -> chooseLanguage(GameFiles.LANGUAGES, chosen -> {
@@ -615,10 +721,8 @@ public class SetupActivity extends Activity {
             ((Button) v).setText(languageText());
         })), menuWidth());
         Button choose = button(getString(R.string.setup_choose), v -> giveDisc());
-        LinearLayout row = new LinearLayout(this); // side by side, so that everything fits in 480 lines
-        addButton(row, choose, menuWidth() * 3 / 5);
-        addButton(row, button(getString(R.string.quit), v -> finish()), menuWidth() * 2 / 5);
-        layout.addView(row, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
+        Button quit = button(getString(R.string.quit), v -> finish());
+        layout.addView(sideBySide(menuWidth(), choose, quit), new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
         setContentView(scrolling(layout));
         select(menu.indexOf(choose));
     }
@@ -669,8 +773,8 @@ public class SetupActivity extends Activity {
                 .setNegativeButton(R.string.cancel, null)
                 .show();
         }));
-        add.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        addButton(layout, add, menuWidth());
+        menu.remove(add);
+        settingRow(layout, getString(R.string.language_add), "", v -> add.performClick());
     }
 
     /** Android may close this screen while the player looks for the file. */
@@ -690,7 +794,7 @@ public class SetupActivity extends Activity {
     private ScrollView scrolling(LinearLayout layout) {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.BLACK);
+        scroll.setBackgroundColor(NIGHT);
         scroll.addView(layout, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         return scroll;
     }
@@ -710,6 +814,11 @@ public class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == ALLOW_INSTALLS) {
+            if (pendingUpdate != null && getPackageManager().canRequestPackageInstalls()) download(pendingUpdate);
+            else if (pendingUpdate != null) showUpdate(pendingUpdate);
+            return;
+        }
         if (requestCode == PICK_GPU_DRIVER) {
             if (resultCode != RESULT_OK || data == null || data.getData() == null) { showSettings(); return; }
             final Uri uri = data.getData();
@@ -752,11 +861,13 @@ public class SetupActivity extends Activity {
     private void showProgress() {
         newScreen();
         LinearLayout layout = column();
-        text = label(getString(R.string.checking), 20, Color.WHITE);
+        text = label(getString(R.string.checking), 18, TEXT);
+        text.setPadding(0, 0, 0, dp(14));
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
+        bar.setProgressTintList(ColorStateList.valueOf(SAND));
         layout.addView(text);
-        layout.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        layout.addView(bar, new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
         setContentView(layout);
     }
 
@@ -901,5 +1012,178 @@ public class SetupActivity extends Activity {
     private void startGame() {
         startActivity(new Intent(this, GameActivity.class));
         finish();
+    }
+
+    // ---------------------------------------------------------------- Step 39: a newer version, from the app itself
+
+    private Updater.Release pendingUpdate; // found and not installed: the start screen offers it
+    private AtomicBoolean updating;        // set while downloading; true = the player cancelled
+    private BroadcastReceiver installResult;
+
+    /** Buttons in one row, sharing its width (left / right moves between them). */
+    private LinearLayout sideBySide(int width, Button... buttons) {
+        LinearLayout row = new LinearLayout(this);
+        int gap = dp(10), each = (width - gap * (buttons.length - 1)) / buttons.length;
+        for (int i = 0; i < buttons.length; i++) {
+            buttons[i].setTag(SIDE_BY_SIDE);
+            buttons[i].setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(each, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(i == 0 ? 0 : gap, dp(5), 0, dp(5));
+            row.addView(buttons[i], lp);
+        }
+        return row;
+    }
+
+    /** At most once a day, on the start screen only (never while playing), unless the player turned it off. */
+    private void checkForUpdate(boolean anyway) {
+        if (!anyway && (pendingUpdate != null || !Updater.due(this, new GameSettings(settingsFile())))) return;
+        new Thread(() -> {
+            Updater.Release found = null;
+            try { found = Updater.newer(this, anyway); } catch (Exception e) { android.util.Log.i("FSRecomp", "update check: " + e); }
+            final Updater.Release r = found;
+            runOnUiThread(() -> {
+                if (r == null || isFinishing() || !onStartScreen) return;
+                pendingUpdate = r;
+                showUpdate(r);
+            });
+        }).start();
+    }
+
+    /** Settings, "Look for updates now": the answer is written in the row itself. */
+    private void checkNow(TextView status) {
+        new Thread(() -> {
+            String says;
+            Updater.Release found = null;
+            try {
+                found = Updater.newer(this, true);
+                says = found == null ? getString(R.string.update_none) : found.version;
+            } catch (Exception e) {
+                says = getString(R.string.update_offline);
+            }
+            final String text = says;
+            final Updater.Release r = found;
+            runOnUiThread(() -> {
+                status.setText(text);
+                if (r != null && inSettings && !isFinishing()) { pendingUpdate = r; showUpdate(r); }
+            });
+        }).start();
+    }
+
+    /** What the new version brings, and the choice: update now, later, or not about this one. */
+    private void showUpdate(Updater.Release r) {
+        inSettings = true; // B / back returns to the start screen
+        newScreen();
+        LinearLayout layout = column();
+        layout.setGravity(Gravity.CENTER_HORIZONTAL);
+        layout.setPadding(dp(24), dp(16), dp(24), dp(12));
+        layout.addView(title(getString(R.string.update_title, r.version), 24));
+        TextView now = label(getString(R.string.update_from, Updater.ownVersion(this)), 13, MUTED);
+        now.setPadding(0, dp(4), 0, dp(10));
+        layout.addView(now);
+        TextView notes = label(r.notes.isEmpty() ? getString(R.string.update_no_notes) : r.notes, 15, TEXT);
+        notes.setGravity(Gravity.START);
+        notes.setPadding(dp(18), dp(14), dp(18), dp(14));
+        padScroll = new ScrollView(this);
+        padScroll.setBackground(box(PANEL, LINE));
+        padScroll.addView(notes);
+        layout.addView(padScroll, new LinearLayout.LayoutParams(menuWidth(), 0, 1));
+        TextView size = label(getString(R.string.update_size, Formatter.formatFileSize(this, r.size)), 13, MUTED);
+        size.setPadding(0, dp(8), 0, dp(2));
+        layout.addView(size);
+        Button go = button(getString(R.string.update_now), v -> startUpdate(r));
+        Button later = button(getString(R.string.update_later), v -> showStart());
+        Button skip = button(getString(R.string.update_skip), v -> { Updater.skip(this, r); pendingUpdate = null; showStart(); });
+        layout.addView(sideBySide(menuWidth(), go, later, skip), new LinearLayout.LayoutParams(menuWidth(), LinearLayout.LayoutParams.WRAP_CONTENT));
+        setContentView(layout);
+        select(0);
+    }
+
+    /** Android asks once whether this app may install apps; then the download. */
+    private void startUpdate(Updater.Release r) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            new AlertDialog.Builder(this)
+                .setTitle(R.string.update_allow_title)
+                .setMessage(R.string.update_allow_text)
+                .setPositiveButton(R.string.update_allow_open, (d, w) -> {
+                    try {
+                        startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), ALLOW_INSTALLS);
+                    } catch (ActivityNotFoundException e) {
+                        android.widget.Toast.makeText(this, R.string.update_allow_text, android.widget.Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+            return;
+        }
+        download(r);
+    }
+
+    private void download(Updater.Release r) {
+        showProgress();
+        text.setText(getString(R.string.update_downloading, r.version, 0));
+        Button cancel = button(getString(R.string.cancel), v -> { if (updating != null) updating.set(true); });
+        cancel.setGravity(Gravity.CENTER);
+        LinearLayout layout = (LinearLayout) text.getParent();
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(220), LinearLayout.LayoutParams.WRAP_CONTENT);
+        cp.topMargin = dp(20);
+        layout.addView(cancel, cp);
+        select(0);
+        listenForInstall();
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        updating = cancelled;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new Thread(() -> {
+            String error = Updater.downloadAndInstall(this, r, (done, total) -> {
+                final int permille = total > 0 ? (int) (done * 1000 / total) : 0;
+                if (permille == lastPermille) return;
+                lastPermille = permille;
+                runOnUiThread(() -> {
+                    bar.setProgress(permille);
+                    text.setText(getString(R.string.update_downloading, r.version, permille / 10));
+                });
+            }, cancelled);
+            runOnUiThread(() -> {
+                updating = null;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (cancelled.get()) { showUpdate(r); return; }
+                if (error != null) { showUpdate(r); message(getString(R.string.update_failed_title), error); return; }
+                text.setText(getString(R.string.update_confirm));
+                bar.setProgress(1000);
+            });
+        }).start();
+    }
+
+    /** Android's answer to the install: its confirmation screen, or why it did not install. */
+    private void listenForInstall() {
+        if (installResult != null) return;
+        installResult = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (confirm != null) startActivity(confirm);
+                    return;
+                }
+                if (status == PackageInstaller.STATUS_SUCCESS) return; // Android closes the app to update it
+                Updater.Release r = pendingUpdate;
+                if (r != null) showUpdate(r); else showStart();
+                if (status != PackageInstaller.STATUS_FAILURE_ABORTED)
+                    message(getString(R.string.update_failed_title), getString(R.string.update_failed, String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))));
+            }
+        };
+        IntentFilter filter = new IntentFilter(Updater.INSTALL_RESULT);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(installResult, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(installResult, filter);
+    }
+
+    private void message(String title, String text) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton(R.string.ok, null).show();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (installResult != null) unregisterReceiver(installResult);
+        super.onDestroy();
     }
 }
