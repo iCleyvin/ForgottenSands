@@ -26,6 +26,8 @@ import org.libsdl.app.SDLControllerManager;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.util.Collections;
+import java.util.List;
 
 /** Step 37: the game's activity. SDL is linked into libmain.so; the shader compiler is its own library. */
 public class GameActivity extends SDLActivity {
@@ -94,9 +96,13 @@ public class GameActivity extends SDLActivity {
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         running = true;
         String meter = meterDesign(dir);
-        if (!MeterView.OFF.equals(meter)) addMeter(meter); // under the touch buttons
+        MeterPlacement place = MeterView.OFF.equals(meter) ? null : meterPlace(dir, meter);
+        if (place != null) addMeter(meter, place); // under the touch buttons
         addTouchPad(dir);
-        if (touchPad != null && MeterView.LINE.equals(meter)) touchPad.leaveFreeAtTheTop(MeterLine.heightIn(this));
+        if (touchPad != null && place != null && place.line) {
+            if (place.atBottom()) touchPad.leaveFreeAtTheBottom(MeterLine.heightIn(this));
+            else touchPad.leaveFreeAtTheTop(MeterLine.heightIn(this));
+        }
         startAchievementToasts();
         followScreen();
     }
@@ -115,17 +121,24 @@ public class GameActivity extends SDLActivity {
         return dir == null ? MeterView.OFF : new GameSettings(new File(dir, "settings.toml")).get("meter", MeterView.OFF);
     }
 
-    /** Settings > Performance meter: the chosen design, with the game's own readings (nativeReading, one per second). */
-    private void addMeter(String design) {
+    /** Settings > Meter position: where the player put it, or where this design always was. */
+    private static MeterPlacement meterPlace(File dir, String design) {
+        GameSettings s = new GameSettings(new File(dir, "settings.toml"));
+        return MeterPlacement.of(design, s.get("meter_place", null), s.get("meter_spot", null));
+    }
+
+    /** Settings > Performance meter: the chosen design, with the game's own readings (nativeReading, one per second), in
+     *  its place. It takes no touches: the game and the touch buttons get every one. */
+    private void addMeter(String design, final MeterPlacement place) {
         if (mLayout == null) return;
-        final boolean line = MeterView.LINE.equals(design);
         final MeterView meter = MeterView.create(this, design);
+        if (meter instanceof MeterLine) ((MeterLine) meter).putAtBottom(place.atBottom());
         RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
-            line ? RelativeLayout.LayoutParams.MATCH_PARENT : RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
+            place.line ? RelativeLayout.LayoutParams.MATCH_PARENT : RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
         lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-        lp.addRule(RelativeLayout.ALIGN_PARENT_END);
-        if (!line) lp.topMargin = lp.rightMargin = Math.round(4 * getResources().getDisplayMetrics().density);
+        lp.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
         mLayout.addView(meter, lp);
+        final List<float[]> noButtons = Collections.emptyList();
         final Handler h = new Handler(Looper.getMainLooper());
         h.post(new Runnable() {
             private MeterReading.Source source;
@@ -135,7 +148,8 @@ public class GameActivity extends SDLActivity {
                 if (source == null) source = new MeterReading.Source(GameActivity.this, customDriver());
                 MeterReading reading = source.next(nativeReading());
                 if (reading == null) return;
-                if (!line) TouchPadView.keepClear(meter, touchPad);
+                // clear of the camera hole and, while they are shown, of the touch buttons
+                place.put(meter, mLayout, touchPad == null ? noButtons : touchPad.shownButtons());
                 meter.show(reading);
             }
         });

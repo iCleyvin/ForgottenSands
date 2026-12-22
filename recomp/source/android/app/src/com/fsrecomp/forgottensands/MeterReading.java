@@ -33,6 +33,22 @@ final class MeterReading {
         this.driver = driver;
     }
 
+    /** Made-up readings, to show the meter on the screen where it is placed (MeterPlacementActivity). */
+    static MeterReading sample(float fps) {
+        return new MeterReading(fps, 21, 64, 31, 34.5f, 3.8f);
+    }
+
+    private MeterReading(float fps, float worstMs, float gpu, float cpu, float battery, float watts) {
+        this.fps = fps;
+        this.worstMs = worstMs;
+        this.gpu = gpu;
+        this.cpu = cpu;
+        this.battery = battery;
+        this.watts = watts;
+        charging = false;
+        driver = null;
+    }
+
     private static boolean isPlugged(Intent status) {
         return status != null && status.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
     }

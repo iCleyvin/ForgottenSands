@@ -14,6 +14,9 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Step 37 (the tester: "add support for touch screen controls"): an on-screen pad drawn over the game. It feeds the game
  * like a controller (pad 0) through nativeTouchPad(); a real controller still works next to it.
@@ -138,27 +141,26 @@ public final class TouchPadView extends View {
         layoutPad(w, h);
     }
 
-    private float freeAtTheTop;
+    private float freeAtTheTop, freeAtTheBottom;
 
     /** Moves the buttons down, below something drawn along the top of the screen. */
     void leaveFreeAtTheTop(int pixels) {
         freeAtTheTop = pixels;
     }
 
-    /** Moves something in the top right corner clear of the camera hole and, while they are shown, of the touch buttons: it
-     *  stays above the triggers if it fits there; otherwise it goes between START and them, or under START. */
-    static void keepClear(View corner, TouchPadView pad) {
-        DisplayCutout cutout = corner.getRootWindowInsets().getDisplayCutout();
-        float left = cutout == null ? 0 : cutout.getSafeInsetRight(), down = 0;
-        if (pad != null && pad.shown) {
-            RectF trigger = pad.buttons[10].r, start = pad.buttons[13].r;
-            if (corner.getTop() + corner.getHeight() > trigger.top) {
-                left = pad.getWidth() - trigger.left;
-                if (trigger.left - start.right < corner.getWidth() + 2 * pad.u) down = start.bottom;
-            }
-        }
-        corner.setTranslationX(-left);
-        corner.setTranslationY(down);
+    /** Moves the stick and the face buttons up, above something drawn along the bottom of the screen. */
+    void leaveFreeAtTheBottom(int pixels) {
+        freeAtTheBottom = pixels;
+    }
+
+    /** Where the buttons and the stick are drawn now, {left, top, right, bottom} in pixels, for the performance meter to keep
+     *  clear of (MeterPlacement); none while the pad is hidden. */
+    List<float[]> shownButtons() {
+        List<float[]> drawn = new ArrayList<>();
+        if (!shown || u == 0) return drawn;
+        for (Btn b : buttons) drawn.add(new float[] { b.r.left, b.r.top, b.r.right, b.r.bottom });
+        drawn.add(new float[] { stickHomeX - stickRad, stickHomeY - stickRad, stickHomeX + stickRad, stickHomeY + stickRad });
+        return drawn;
     }
 
     private void layoutPad(int w, int h) {
@@ -172,9 +174,10 @@ public final class TouchPadView extends View {
         stroke.setStrokeWidth(Math.max(2f, 0.45f * u));
         // left stick
         stickRad = 15 * u;
-        stickHomeX = l + 20 * u; stickHomeY = h - 24 * u;
+        float bottom = h - freeAtTheBottom;
+        stickHomeX = l + 20 * u; stickHomeY = bottom - 24 * u;
         // face buttons
-        float fcx = r - 22 * u, fcy = h - 26 * u, off = 11.5f * u, br = 8 * u;
+        float fcx = r - 22 * u, fcy = bottom - 26 * u, off = 11.5f * u, br = 8 * u;
         place(face[0], fcx, fcy + off, br); place(face[1], fcx + off, fcy, br);
         place(face[2], fcx - off, fcy, br); place(face[3], fcx, fcy - off, br);
         // d-pad

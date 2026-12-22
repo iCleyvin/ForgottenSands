@@ -6,18 +6,26 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.view.DisplayCutout;
 
-/** The performance meter as one line across the top. Values that do not fit are left out; the letters never shrink. */
+/** The performance meter as one line across the top or the bottom of the screen. Values that do not fit are left out; the
+ *  letters never shrink. */
 final class MeterLine extends MeterView {
     private static final int HEIGHT_DP = 22, BAR_DP = 19;
     private static final float LETTERS = 10.5f;
 
     private final Paint bar = new Paint(), border = new Paint(), glow = new Paint();
+    private boolean atBottom;
 
     MeterLine(Context context) {
         super(context);
         bar.setColor(BACKGROUND);
         border.setColor(BLUE);
         glow.setColor(BLUE & 0x38FFFFFF);
+    }
+
+    /** At the bottom of the screen, its blue edge and glow go above the bar. */
+    void putAtBottom(boolean bottom) {
+        atBottom = bottom;
+        invalidate();
     }
 
     static int heightIn(Context context) {
@@ -32,9 +40,17 @@ final class MeterLine extends MeterView {
     @Override
     protected void drawMeter(Canvas canvas) {
         float height = BAR_DP * dp, gap = 11 * dp, baseline = height / 2 + 3.8f * dp;
-        canvas.drawRect(0, 0, getWidth(), height, bar);
-        canvas.drawRect(0, height, getWidth(), height + 3 * dp, glow);
-        canvas.drawRect(0, height - 1.5f * dp, getWidth(), height, border);
+        if (atBottom) {
+            float top = getHeight() - height;
+            canvas.drawRect(0, top, getWidth(), getHeight(), bar);
+            canvas.drawRect(0, top - 3 * dp, getWidth(), top, glow);
+            canvas.drawRect(0, top, getWidth(), top + 1.5f * dp, border);
+            canvas.translate(0, top + 1.5f * dp); // the values as at the top, below the blue edge
+        } else {
+            canvas.drawRect(0, 0, getWidth(), height, bar);
+            canvas.drawRect(0, height, getWidth(), height + 3 * dp, glow);
+            canvas.drawRect(0, height - 1.5f * dp, getWidth(), height, border);
+        }
 
         DisplayCutout cutout = getRootWindowInsets().getDisplayCutout(); // the camera hole
         float left = 10 * dp + (cutout == null ? 0 : cutout.getSafeInsetLeft());

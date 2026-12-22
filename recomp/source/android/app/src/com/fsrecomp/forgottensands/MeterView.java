@@ -66,7 +66,10 @@ abstract class MeterView extends View {
 
     @Override
     protected final void onDraw(Canvas canvas) {
-        if (last != null) drawMeter(canvas);
+        if (last == null) return;
+        int saved = canvas.save(); // a design may move the canvas
+        drawMeter(canvas);
+        canvas.restoreToCount(saved);
     }
 
     protected abstract void drawMeter(Canvas canvas);

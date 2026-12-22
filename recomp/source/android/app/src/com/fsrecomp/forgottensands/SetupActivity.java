@@ -69,6 +69,7 @@ public class SetupActivity extends Activity {
     private static final int ALLOW_INSTALLS = 4; // Step 39: Android's "install unknown apps" switch for this app
     // the files of the disc already taken out of it, in a folder (Android's folder picker)
     private static final int PICK_FOLDER = 5, PICK_FOLDER_FOR_LANGUAGE = 6;
+    private static final int PLACE_METER = 7; // Settings > Meter position > Where I put it (MeterPlacementActivity)
     // Step 39 (the tester: "redesign it so it looks good, I don't like the badly fitted buttons"): one palette, and every
     // size in dp, so that the screens keep their proportions from a 480-line screen to a 2712x1220 one.
     private static final int NIGHT = 0xFF0D0B09, PANEL = 0xFF1A1511, LINE = 0xFF3B3127, SAND = 0xFFD8B060, INK = 0xFF140F08,
@@ -318,6 +319,14 @@ public class SetupActivity extends Activity {
         b.post(() -> b.requestRectangleOnScreen(new Rect(0, -dp(24), b.getWidth(), b.getHeight() + dp(24)), false));
     }
 
+    /** The controller's choice one row down ({@code d} 1) or up (-1), passing over hidden rows. */
+    private void move(int d) {
+        if (menu.isEmpty()) return;
+        int i = sel;
+        do i = (i + d + menu.size()) % menu.size(); while (i != sel && menu.get(i).getVisibility() != View.VISIBLE);
+        select(i);
+    }
+
     private void newScreen() {
         menu.clear();
         sel = 0;
@@ -423,13 +432,20 @@ public class SetupActivity extends Activity {
         }
     }
 
+    /** A setting that the D-pad's left / right changes in place. */
+    private interface Steps {
+        void step(int d);
+    }
+
     /** One setting: its toml key, the values the screen offers and how they are shown. */
-    private final class Option {
+    private final class Option implements Steps {
         final String key, title;
         final boolean quoted;
         final List<String> values = new ArrayList<>(), names = new ArrayList<>();
         int index;
         TextView value;
+        /** Run after the setting has been saved with a new value. */
+        Runnable changed;
 
         Option(String key, String title, boolean quoted, String fallback, String... valueNamePairs) {
             this.key = key; this.title = title; this.quoted = quoted;
@@ -439,7 +455,7 @@ public class SetupActivity extends Activity {
             if (index < 0) { values.add(0, now); names.add(0, now + getString(R.string.from_file)); index = 0; }
         }
 
-        void step(int d) { set((index + d + values.size()) % values.size()); }
+        @Override public void step(int d) { set((index + d + values.size()) % values.size()); }
 
         /** A tap: two values swap, more are offered as a list. */
         void choose() {
@@ -459,8 +475,62 @@ public class SetupActivity extends Activity {
             index = chosen;
             value.setText(names.get(index));
             if (settingsHelp != null) settingsHelp.setText(settingsHelpText());
+            if (changed != null) changed.run();
         }
     }
+
+    /**
+     * Settings > Meter position (MeterPlacement): the nine places and "Where I put it", for the design chosen above. Hidden
+     * while the meter is off; the line only offers the top and the bottom. Left / right step through the places the design
+     * allows; "Where I put it" opens its own screen, so only a press (A) chooses it.
+     */
+    private final class PlaceRow implements Steps {
+        private View row;
+        private TextView value;
+
+        void add(LinearLayout layout) {
+            value = settingRow(layout, getString(R.string.meter_place), "", v -> choose());
+            row = menu.get(menu.size() - 1);
+            row.setTag(this);
+            refresh();
+        }
+
+        private String design() { return settings.get("meter", MeterView.OFF); }
+        private String saved() { return settings.get("meter_place", null); }
+        private String spot() { return settings.get("meter_spot", null); }
+        private String place() { return MeterPlacement.forDesign(design(), saved(), spot()); }
+
+        void refresh() {
+            row.setVisibility(MeterView.OFF.equals(design()) ? View.GONE : View.VISIBLE);
+            value.setText(MeterPlacement.nameOf(place()));
+        }
+
+        private void choose() {
+            MeterPlaceDialog.show(SetupActivity.this, 0, design(), place(), chosen -> {
+                if (!MeterPlacement.CUSTOM.equals(chosen)) { save(chosen, null); return; }
+                String now = MeterPlacement.of(design(), saved(), spot()).spot();
+                startActivityForResult(MeterPlacementActivity.intent(SetupActivity.this, design(), now), PLACE_METER);
+            });
+        }
+
+        @Override public void step(int d) {
+            String design = design();
+            int i = MeterPlacement.index(place()); // -1 for "Where I put it": the first step lands on the nearest end
+            for (int n = 0; n < MeterPlacement.PLACES.length; n++) {
+                i = (i + d + MeterPlacement.PLACES.length) % MeterPlacement.PLACES.length;
+                if (MeterPlacement.allowed(design, MeterPlacement.PLACES[i])) { save(MeterPlacement.PLACES[i], null); return; }
+            }
+        }
+
+        /** Saves a place, with where it is for "Where I put it" ({@code spot}), or says why it could not. */
+        void save(String place, String spot) {
+            boolean saved = (spot == null || settings.set("meter_spot", "\"" + spot + "\"")) && settings.set("meter_place", "\"" + place + "\"");
+            if (!saved) message(getString(R.string.settings_title), getString(R.string.settings_not_saved, settings.problem()));
+            refresh();
+        }
+    }
+
+    private PlaceRow placeRow;
 
     private GameSettings settings;
     private TextView settingsHelp;
@@ -569,6 +639,9 @@ public class SetupActivity extends Activity {
         layout.addView(head);
         section(layout, getString(R.string.section_picture));
         for (String k : new String[] { "resolution", "fill_screen", "fps_limit", "antialiasing", "meter" }) optionRow(layout, byKey.get(k));
+        placeRow = new PlaceRow();
+        placeRow.add(layout);
+        byKey.get("meter").changed = placeRow::refresh;
         section(layout, getString(R.string.section_controls));
         for (String k : new String[] { "button_style", "touch_controls", "touch_camera_speed", "touch_camera_invert", "vibration" }) optionRow(layout, byKey.get(k));
         section(layout, getString(R.string.section_game));
@@ -774,7 +847,7 @@ public class SetupActivity extends Activity {
             return true;
         }
         if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) {
-            if (down && f != null) select(sel + (k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1));
+            if (down && f != null) move(k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
             if (f != null) return true;
         }
         if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
@@ -785,8 +858,8 @@ public class SetupActivity extends Activity {
             if (down) select(sel + (k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1));
             return true;
         }
-        if ((k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) && f != null && f.getTag() instanceof Option) {
-            if (down) ((Option) f.getTag()).step(k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+        if ((k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) && f != null && f.getTag() instanceof Steps) {
+            if (down) ((Steps) f.getTag()).step(k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -938,6 +1011,16 @@ public class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PLACE_METER) {
+            // Android may have made this screen again meanwhile (low memory, "Don't keep activities"): back to the row
+            if (placeRow == null || !inSettings) {
+                showSettings();
+                select(menu.indexOf(placeRow.row));
+            }
+            // back on the placing screen: nothing changes
+            if (resultCode == RESULT_OK && data != null) placeRow.save(MeterPlacement.CUSTOM, data.getStringExtra(MeterPlacementActivity.SPOT));
+            return;
+        }
         if (requestCode == ALLOW_INSTALLS) {
             if (pendingUpdate != null && getPackageManager().canRequestPackageInstalls()) download(pendingUpdate);
             else if (pendingUpdate != null) showUpdate(pendingUpdate);

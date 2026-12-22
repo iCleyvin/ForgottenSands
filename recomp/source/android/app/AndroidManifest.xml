@@ -37,6 +37,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Settings > Meter position > Where I put it: the meter dragged where the player wants it -->
+        <activity android:name="com.fsrecomp.forgottensands.MeterPlacementActivity"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:exported="false" />
         <activity android:name="com.fsrecomp.forgottensands.GameActivity"
             android:label="Forgotten Sands Mali"
             android:alwaysRetainTaskState="true"
