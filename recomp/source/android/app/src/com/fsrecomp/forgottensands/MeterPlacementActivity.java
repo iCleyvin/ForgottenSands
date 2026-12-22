@@ -26,7 +26,8 @@ import java.util.Collections;
 
 /**
  * Settings > Meter position > Where I put it: the chosen meter, with made-up readings, on a dark screen as big as the
- * game's. The player drags it with a finger, or moves it with the D-pad, and keeps it with Done (or A); back (or B) leaves
+ * game's. The player drags it with a finger (the line only up and down), or moves it with the D-pad, and keeps it with
+ * Done (or A); back (or B) leaves
  * everything as it was. Near an edge or the middle it settles there, so those are easy to hit. It takes no touches in the
  * game, so nothing here can take one from the game either.
  *
@@ -42,6 +43,7 @@ public final class MeterPlacementActivity extends Activity {
     private FrameLayout screen;
     private MeterView meter;
     private LinearLayout bar;
+    private boolean line;
     private float x, y, grabX, grabY;
 
     /** {@code spot}: where the meter is now (MeterPlacement.spot()). */
@@ -54,17 +56,19 @@ public final class MeterPlacementActivity extends Activity {
         super.onCreate(saved);
         String design = getIntent().getStringExtra(DESIGN);
         float[] spot = MeterPlacement.spot(saved != null ? saved.getString(SPOT) : getIntent().getStringExtra(SPOT));
-        if (design == null || MeterView.OFF.equals(design) || MeterView.LINE.equals(design) || spot == null) {
-            finish(); // only the designs that go anywhere are placed here, and the settings always say where it is now
+        if (design == null || MeterView.OFF.equals(design) || spot == null) {
+            finish(); // there is a meter to place, and the settings always say where it is now
             return;
         }
+        line = MeterView.LINE.equals(design);
         x = spot[0];
         y = spot[1];
         screen = new FrameLayout(this);
         screen.addView(new GameScreen(this), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         meter = MeterView.create(this, design);
         for (int i = 0; i < SAMPLES; i++) meter.show(MeterReading.sample(57 + 4 * (float) Math.sin(i / 2.5)));
-        screen.addView(meter, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
+        int width = line ? FrameLayout.LayoutParams.MATCH_PARENT : FrameLayout.LayoutParams.WRAP_CONTENT;
+        screen.addView(meter, new FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
         bar = buttons();
         screen.addView(bar);
         screen.setOnTouchListener((v, e) -> drag(e));
@@ -76,7 +80,7 @@ public final class MeterPlacementActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putString(SPOT, MeterPlacement.at(x, y).spot());
+        out.putString(SPOT, MeterPlacement.at(x, y, line).spot());
     }
 
     /** As the game: the whole screen, also beside the camera hole, without Android's bars. */
@@ -108,9 +112,9 @@ public final class MeterPlacementActivity extends Activity {
         bg.setStroke(Math.round(dp), 0xFF3A4658);
         row.setBackground(bg);
         TextView hint = new TextView(this);
-        hint.setText(R.string.meter_place_hint);
-        hint.setTextSize(13);
-        hint.setTextColor(MeterView.DIM);
+        hint.setText(line ? R.string.meter_place_line : R.string.meter_place_hint);
+        hint.setTextSize(14);
+        hint.setTextColor(MeterView.TEXT);
         int wide = getResources().getDisplayMetrics().widthPixels;
         hint.setMaxWidth(Math.max(Math.round(120 * dp), Math.min(Math.round(330 * dp), wide - Math.round(270 * dp))));
         row.addView(hint);
@@ -135,14 +139,14 @@ public final class MeterPlacementActivity extends Activity {
         b.setText(text);
         b.setTextSize(15);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(main ? 0xFF06101A : MeterView.TEXT);
+        b.setTextColor(MeterView.TEXT);
         b.setGravity(Gravity.CENTER);
-        b.setMinWidth(Math.round(76 * dp));
-        b.setMinHeight(Math.round(40 * dp));
+        b.setMinWidth(Math.round((main ? 120 : 76) * dp));
+        b.setMinHeight(Math.round(44 * dp));
         b.setPadding(Math.round(16 * dp), 0, Math.round(16 * dp), 0);
-        GradientDrawable bg = new GradientDrawable();
+        GradientDrawable bg = new GradientDrawable(); // Done as in every port: a blue pill
         bg.setColor(main ? MeterView.BLUE : 0);
-        bg.setCornerRadius(20 * dp);
+        bg.setCornerRadius(22 * dp);
         if (!main) bg.setStroke(Math.round(dp), 0x88F2F6FA);
         b.setBackground(bg);
         b.setOnClickListener(click);
@@ -151,7 +155,8 @@ public final class MeterPlacementActivity extends Activity {
 
     private void show() {
         if (meter.getWidth() == 0) return;
-        float[] at = MeterPlacement.at(x, y).where(screen, meter.getWidth(), meter.getHeight(), Collections.<float[]>emptyList());
+        if (meter instanceof MeterLine) ((MeterLine) meter).putAtBottom(y > 0.5f); // its edge towards the middle, as in the game
+        float[] at = MeterPlacement.at(x, y, line).where(screen, meter.getWidth(), meter.getHeight(), Collections.<float[]>emptyList());
         meter.setTranslationX(at[0]);
         meter.setTranslationY(at[1]);
         boolean meterBelow = at[1] + meter.getHeight() / 2f > screen.getHeight() / 2f;
@@ -178,9 +183,9 @@ public final class MeterPlacementActivity extends Activity {
 
     private void moveTo(float left, float top) {
         float width = meter.getWidth(), height = meter.getHeight();
-        float[] room = MeterPlacement.room(screen, false), share = MeterPlacement.share(room, width, height, left, top);
+        float[] room = MeterPlacement.room(screen, line), share = MeterPlacement.share(room, width, height, left, top);
         float near = SETTLE_DP * getResources().getDisplayMetrics().density;
-        x = settle(share[0], near / Math.max(1, room[2] - room[0] - width));
+        if (!line) x = settle(share[0], near / Math.max(1, room[2] - room[0] - width));
         y = settle(share[1], near / Math.max(1, room[3] - room[1] - height));
         show();
     }
@@ -210,13 +215,13 @@ public final class MeterPlacementActivity extends Activity {
     }
 
     private void nudge(float across, float downwards) {
-        x = Math.max(0, Math.min(1, x + across));
+        if (!line) x = Math.max(0, Math.min(1, x + across));
         y = Math.max(0, Math.min(1, y + downwards));
         show();
     }
 
     private void done() {
-        setResult(RESULT_OK, new Intent().putExtra(SPOT, MeterPlacement.at(x, y).spot()));
+        setResult(RESULT_OK, new Intent().putExtra(SPOT, MeterPlacement.at(x, y, line).spot()));
         finish();
     }
 

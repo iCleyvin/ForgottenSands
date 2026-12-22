@@ -100,8 +100,8 @@ public class GameActivity extends SDLActivity {
         if (place != null) addMeter(meter, place); // under the touch buttons
         addTouchPad(dir);
         if (touchPad != null && place != null && place.line) {
-            if (place.atBottom()) touchPad.leaveFreeAtTheBottom(MeterLine.heightIn(this));
-            else touchPad.leaveFreeAtTheTop(MeterLine.heightIn(this));
+            if (place.atBottomEdge()) touchPad.leaveFreeAtTheBottom(MeterLine.heightIn(this));
+            else if (place.atTopEdge()) touchPad.leaveFreeAtTheTop(MeterLine.heightIn(this));
         }
         startAchievementToasts();
         followScreen();

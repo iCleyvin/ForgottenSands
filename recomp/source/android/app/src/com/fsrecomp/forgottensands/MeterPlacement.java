@@ -13,7 +13,7 @@ import java.util.Locale;
  * Where the performance meter goes: one of nine places, or where the player left it (MeterPlacementActivity). A place is a
  * share of the free room, never pixels: 0 is its left or top edge, 1 the right or bottom one. So it is the same place on
  * another screen, turned round or next to the camera hole, and the meter never leaves the screen. The line, as wide as the
- * screen, only goes at the top or the bottom.
+ * screen, goes at the top, at the bottom or at the height the player drags it to.
  *
  * Rectangles are {left, top, right, bottom} and corners {left, top}, in pixels. The same file in every port but its package.
  */
@@ -43,9 +43,10 @@ final class MeterPlacement {
         return MeterView.LINE.equals(design) ? TOP : TOP_RIGHT;
     }
 
-    /** The line only goes at the top or the bottom; the other designs anywhere. */
+    /** The line goes at the top, the bottom or where the player drags it; the other designs anywhere. */
     static boolean allowed(String design, String place) {
-        if (!MeterView.LINE.equals(design)) return CUSTOM.equals(place) || index(place) >= 0;
+        if (CUSTOM.equals(place)) return true;
+        if (!MeterView.LINE.equals(design)) return index(place) >= 0;
         return TOP.equals(place) || BOTTOM.equals(place);
     }
 
@@ -68,14 +69,17 @@ final class MeterPlacement {
         return new MeterPlacement(i % 3 / 2f, i / 3 / 2f, line);
     }
 
-    /** A meter that is not the line, at this share of the free room. */
-    static MeterPlacement at(float x, float y) {
-        return new MeterPlacement(x, y, false);
+    /** A meter at this share of the free room. */
+    static MeterPlacement at(float x, float y, boolean line) {
+        return new MeterPlacement(x, y, line);
     }
 
-    /** The name of a place (or of CUSTOM) for the settings. */
-    static int nameOf(String place) {
-        return CUSTOM.equals(place) ? R.string.meter_place_custom : NAMES[Math.max(0, index(place))];
+    /** The name of a place (or of CUSTOM) for the settings: for the line, the top and the bottom have no centre. */
+    static int nameOf(String design, String place) {
+        if (CUSTOM.equals(place)) return R.string.meter_place_custom;
+        if (MeterView.LINE.equals(design) && TOP.equals(place)) return R.string.meter_place_line_top;
+        if (MeterView.LINE.equals(design) && BOTTOM.equals(place)) return R.string.meter_place_line_bottom;
+        return NAMES[Math.max(0, index(place))];
     }
 
     static int index(String place) {
@@ -83,8 +87,18 @@ final class MeterPlacement {
         return -1;
     }
 
+    /** In the lower half: the line draws its edge on top. */
     boolean atBottom() {
         return y > 0.5f;
+    }
+
+    /** At the very top or the very bottom of the screen: where the touch buttons leave the line free. */
+    boolean atTopEdge() {
+        return y == 0;
+    }
+
+    boolean atBottomEdge() {
+        return y == 1;
     }
 
     /** This share as the settings keep it: "0.2500,0.7000". */
@@ -130,8 +144,8 @@ final class MeterPlacement {
         return new float[] { room[0] + gap, room[1] + gap, room[2] - gap, room[3] - gap };
     }
 
-    /** The top left corner for a meter of this size on {@code screen}, clear of {@code buttons} (the line never moves for
-     *  them: the touch buttons leave its edge free). */
+    /** The top left corner for a meter of this size on {@code screen}, clear of {@code buttons}. The line never moves for
+     *  them: at the top or the bottom the touch buttons leave it free; anywhere else it may hide some, never take a touch. */
     float[] where(View screen, float width, float height, List<float[]> buttons) {
         float[] room = room(screen, line), at = corner(room, width, height);
         if (line) return at;

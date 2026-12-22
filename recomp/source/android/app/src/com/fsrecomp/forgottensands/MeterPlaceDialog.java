@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -19,8 +20,8 @@ import java.util.function.Consumer;
 
 /**
  * Settings > Meter position: the nine places drawn as little screens, three by three, beside "Where I put it". Laid out
- * side by side so that it fits a 854x480 screen with its buttons in sight. For the line only the top and the bottom can be
- * chosen, and it says why. A finger or the D-pad and A choose. The same file in every port but its package.
+ * side by side so that it fits a 854x480 screen with its buttons in sight. Of the nine, the line takes only the top and the
+ * bottom, and it says why. A finger or the D-pad and A choose. The same file in every port but its package.
  */
 final class MeterPlaceDialog {
     private static final int SCREEN = 0xFF101826, EDGE = 0xFF3A4658, CHOSEN = 0xFF16304D;
@@ -37,7 +38,7 @@ final class MeterPlaceDialog {
         Consumer<String> choose = p -> { dialog[0].dismiss(); chosen.accept(p); };
 
         TextView name = new TextView(themed);
-        name.setText(MeterPlacement.nameOf(place));
+        name.setText(MeterPlacement.nameOf(design, place));
         name.setTextSize(16);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         GridLayout grid = new GridLayout(themed);
@@ -47,7 +48,7 @@ final class MeterPlaceDialog {
             String p = MeterPlacement.PLACES[i];
             Cell cell = new Cell(themed, i, line, p.equals(place), MeterPlacement.allowed(design, p));
             cell.setOnClickListener(v -> choose.accept(p));
-            cell.setOnFocusChangeListener((v, focused) -> { if (focused) name.setText(MeterPlacement.nameOf(p)); });
+            cell.setOnFocusChangeListener((v, focused) -> { if (focused) name.setText(MeterPlacement.nameOf(design, p)); });
             if (p.equals(place)) now[0] = cell;
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
             lp.width = Math.round(62 * dp);
@@ -59,8 +60,8 @@ final class MeterPlaceDialog {
         LinearLayout side = new LinearLayout(themed);
         side.setOrientation(LinearLayout.VERTICAL);
         side.addView(name);
-        if (line) side.addView(note(themed, R.string.meter_place_line_only));
-        TextView custom = customButton(themed, dp, MeterPlacement.CUSTOM.equals(place), !line);
+        if (line) side.addView(note(themed, R.string.meter_place_line));
+        TextView custom = customButton(themed, dp, MeterPlacement.CUSTOM.equals(place));
         custom.setOnClickListener(v -> choose.accept(MeterPlacement.CUSTOM));
         custom.setOnFocusChangeListener((v, focused) -> { if (focused) name.setText(R.string.meter_place_custom); });
         if (now[0] == null) now[0] = custom;
@@ -73,7 +74,10 @@ final class MeterPlaceDialog {
         int pad = Math.round(20 * dp);
         row.setPadding(pad, Math.round(8 * dp), pad, 0);
         row.addView(grid);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        // a fixed width, as wide as "Where I put it" on one line: the dialog does not jump as the name changes
+        custom.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(Math.max(Math.round(150 * dp), custom.getMeasuredWidth()),
+            LinearLayout.LayoutParams.WRAP_CONTENT);
         sp.leftMargin = Math.round(18 * dp);
         row.addView(side, sp);
         ScrollView scroll = new ScrollView(themed); // a very small screen can still see all of it
@@ -84,6 +88,12 @@ final class MeterPlaceDialog {
         // with a controller, the D-pad starts from the place it has now (once shown: the dialog sets its own focus first)
         dialog[0].setOnShowListener(d -> now[0].post(now[0]::requestFocus));
         dialog[0].show();
+        // as wide as the places and the column beside them (and the dialog's own frame): some ports' dialog themes are
+        // narrower than that. Never wider than the screen.
+        row.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int wide = Math.min(row.getMeasuredWidth() + Math.round(48 * dp), context.getResources().getDisplayMetrics().widthPixels);
+        if (dialog[0].getWindow() != null && dialog[0].getWindow().getDecorView().getWidth() < wide)
+            dialog[0].getWindow().setLayout(wide, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
     private static TextView note(Context context, int text) {
@@ -94,7 +104,7 @@ final class MeterPlaceDialog {
         return note;
     }
 
-    private static TextView customButton(Context context, float dp, boolean current, boolean enabled) {
+    private static TextView customButton(Context context, float dp, boolean current) {
         TextView b = new TextView(context);
         b.setText(R.string.meter_place_custom);
         b.setTextSize(15);
@@ -102,15 +112,13 @@ final class MeterPlaceDialog {
         b.setTextColor(MeterView.TEXT);
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(Math.round(40 * dp));
+        b.setSingleLine(true);
         b.setPadding(Math.round(16 * dp), Math.round(8 * dp), Math.round(16 * dp), Math.round(8 * dp));
         StateListDrawable bg = new StateListDrawable(); // the D-pad's choice is drawn white, as on the little screens
         bg.addState(new int[] { android.R.attr.state_focused }, pill(dp, current, MeterView.TEXT));
         bg.addState(new int[] {}, pill(dp, current, current ? MeterView.BLUE : EDGE));
         b.setBackground(bg);
-        b.setFocusable(enabled);
-        b.setClickable(enabled);
-        b.setEnabled(enabled);
-        b.setAlpha(enabled ? 1 : 0.35f);
+        b.setFocusable(true);
         return b;
     }
 
@@ -136,7 +144,7 @@ final class MeterPlaceDialog {
             this.line = line;
             this.current = current;
             dp = context.getResources().getDisplayMetrics().density;
-            setContentDescription(context.getString(MeterPlacement.nameOf(MeterPlacement.PLACES[place])));
+            setContentDescription(context.getString(MeterPlacement.nameOf(line ? MeterView.LINE : null, MeterPlacement.PLACES[place])));
             setEnabled(enabled);
             setFocusable(enabled);
             setClickable(enabled);

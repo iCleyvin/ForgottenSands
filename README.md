@@ -69,13 +69,13 @@ menu, under **Options**, **Voice Language**.
   For the console's picture, with bars, go to **Settings**, **Picture**.
 - **Resolution**: **Settings** offers your screen's own size, then lighter ones in the same shape. The screen's own is the
   heaviest: about 10 frames per second on our Helio G99, where 1092x480 gives the same as the console's 16:9 picture.
-- **Performance meter**: off at first. **Settings** has three designs: only the fps, one line across the screen or a box with the graph.
+- **Performance meter**: off at first. **Settings** has three designs: **FPS only**, **Line** (across the screen) or **Box** (with the graph).
   The last two also show the average, the slowest frame of each second (ms), the GPU, the CPU the game uses, and the
   battery's temperature and power. Drawing it has a cost: the line
   takes about 1 fps of 28 on our phone.
 - **Meter position**: put the meter in any of nine places, or choose **Where I put it** and drag it with your finger (or the
-  D-pad) on a screen like the game's. The line goes at the top or the bottom. It never takes a touch from the game, and it
-  moves aside from the touch buttons.
+  D-pad) on a screen like the game's. The line goes at the top, at the bottom or at the height you drag it to. It never
+  takes a touch from the game, and it moves aside from the touch buttons.
 
 **If something fails**, [tell us here](https://github.com/iCleyvin/ForgottenSands/issues/new/choose). Uninstalling the app deletes the game and your saves.
 

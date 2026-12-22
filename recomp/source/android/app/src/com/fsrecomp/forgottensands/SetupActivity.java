@@ -481,7 +481,7 @@ public class SetupActivity extends Activity {
 
     /**
      * Settings > Meter position (MeterPlacement): the nine places and "Where I put it", for the design chosen above. Hidden
-     * while the meter is off; the line only offers the top and the bottom. Left / right step through the places the design
+     * while the meter is off; the line offers the top, the bottom and a dragged height. Left / right step through the places the design
      * allows; "Where I put it" opens its own screen, so only a press (A) chooses it.
      */
     private final class PlaceRow implements Steps {
@@ -502,7 +502,7 @@ public class SetupActivity extends Activity {
 
         void refresh() {
             row.setVisibility(MeterView.OFF.equals(design()) ? View.GONE : View.VISIBLE);
-            value.setText(MeterPlacement.nameOf(place()));
+            value.setText(MeterPlacement.nameOf(design(), place()));
         }
 
         private void choose() {

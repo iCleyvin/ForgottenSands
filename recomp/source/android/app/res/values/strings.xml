@@ -88,9 +88,9 @@
     <string name="language_added_text">The game now uses this language. If you had already started playing, change the voices too: in the game\'s main menu, Options, Voice Language.</string>
     <string name="error_compressed">This file is compressed as 7z or RAR, which the app cannot read. Extract it first with a file manager and choose the .iso or the folder, or compress it as .zip.</string>
     <string name="meter">Performance meter</string>
-    <string name="meter_small">Only the fps</string>
-    <string name="meter_line">One line across the screen</string>
-    <string name="meter_box">A box with the graph</string>
+    <string name="meter_small">FPS only</string>
+    <string name="meter_line">Line</string>
+    <string name="meter_box">Box</string>
     <string name="meter_place">Meter position</string>
     <string name="meter_place_top_left">Top left</string>
     <string name="meter_place_top">Top center</string>
@@ -102,8 +102,10 @@
     <string name="meter_place_bottom">Bottom center</string>
     <string name="meter_place_bottom_right">Bottom right</string>
     <string name="meter_place_custom">Where I put it</string>
-    <string name="meter_place_line_only">The line runs across the whole screen, so it only goes at the top or the bottom.</string>
-    <string name="meter_place_hint">Drag the meter with your finger, or move it with the D-pad.</string>
+    <string name="meter_place_line_top">Top</string>
+    <string name="meter_place_line_bottom">Bottom</string>
+    <string name="meter_place_line">The line goes across the whole screen: drag it up or down.</string>
+    <string name="meter_place_hint">Drag the meter where you want it on the screen. During play it takes no touches.</string>
     <string name="meter_place_done">Done</string>
     <string name="version_line">Version %1$s</string>
     <string name="update_button">Update to %1$s</string>
