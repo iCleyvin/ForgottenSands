@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -157,8 +158,7 @@ public final class MeterPlacementActivity extends Activity {
         if (meter.getWidth() == 0) return;
         if (meter instanceof MeterLine) ((MeterLine) meter).putAtBottom(y > 0.5f); // its edge towards the middle, as in the game
         float[] at = MeterPlacement.at(x, y, line).where(screen, meter.getWidth(), meter.getHeight(), Collections.<float[]>emptyList());
-        meter.setTranslationX(at[0]);
-        meter.setTranslationY(at[1]);
+        MeterPlacement.moveTo(meter, Math.round(at[0]), Math.round(at[1])); // by its margins, as in the game
         boolean meterBelow = at[1] + meter.getHeight() / 2f > screen.getHeight() / 2f;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
         int gravity = Gravity.CENTER_HORIZONTAL | (meterBelow ? Gravity.TOP : Gravity.BOTTOM);
@@ -172,7 +172,8 @@ public final class MeterPlacementActivity extends Activity {
         int action = e.getActionMasked();
         float width = meter.getWidth(), height = meter.getHeight();
         if (action == MotionEvent.ACTION_DOWN) {
-            float left = meter.getTranslationX(), top = meter.getTranslationY();
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) meter.getLayoutParams();
+            float left = lp.leftMargin, top = lp.topMargin;
             boolean onMeter = e.getX() >= left && e.getX() <= left + width && e.getY() >= top && e.getY() <= top + height;
             grabX = onMeter ? e.getX() - left : width / 2;
             grabY = onMeter ? e.getY() - top : height / 2;

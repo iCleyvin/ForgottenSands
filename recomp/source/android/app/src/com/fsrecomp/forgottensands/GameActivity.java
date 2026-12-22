@@ -129,7 +129,7 @@ public class GameActivity extends SDLActivity {
 
     /** Settings > Performance meter: the chosen design, with the game's own readings (nativeReading, one per second), in
      *  its place. It takes no touches: the game and the touch buttons get every one. */
-    private void addMeter(String design, final MeterPlacement place) {
+    private void addMeter(final String design, final MeterPlacement place) {
         if (mLayout == null) return;
         final MeterView meter = MeterView.create(this, design);
         if (meter instanceof MeterLine) ((MeterLine) meter).putAtBottom(place.atBottom());
@@ -149,7 +149,7 @@ public class GameActivity extends SDLActivity {
                 MeterReading reading = source.next(nativeReading());
                 if (reading == null) return;
                 // clear of the camera hole and, while they are shown, of the touch buttons
-                place.put(meter, mLayout, touchPad == null ? noButtons : touchPad.shownButtons());
+                place.put(meter, mLayout, touchPad == null ? noButtons : touchPad.shownButtons(), design);
                 meter.show(reading);
             }
         });

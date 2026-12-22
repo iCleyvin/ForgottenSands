@@ -1,7 +1,9 @@
 package com.fsrecomp.forgottensands;
 
+import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 
 import java.util.ArrayList;
@@ -31,11 +33,14 @@ final class MeterPlacement {
     /** Where in the free room, from 0 to 1: across and down. */
     final float x, y;
     final boolean line;
+    /** One of PLACES or CUSTOM, for the log; null for a placement made on the placing screen. */
+    final String name;
 
-    private MeterPlacement(float x, float y, boolean line) {
+    private MeterPlacement(float x, float y, boolean line, String name) {
         this.x = clamp(x);
         this.y = clamp(y);
         this.line = line;
+        this.name = name;
     }
 
     /** The place a design has when the player has chosen none: where it always was. */
@@ -64,14 +69,14 @@ final class MeterPlacement {
     static MeterPlacement of(String design, String place, String spot) {
         String p = forDesign(design, place, spot);
         boolean line = MeterView.LINE.equals(design);
-        if (CUSTOM.equals(p)) return new MeterPlacement(spot(spot)[0], spot(spot)[1], line);
+        if (CUSTOM.equals(p)) return new MeterPlacement(spot(spot)[0], spot(spot)[1], line, p);
         int i = index(p);
-        return new MeterPlacement(i % 3 / 2f, i / 3 / 2f, line);
+        return new MeterPlacement(i % 3 / 2f, i / 3 / 2f, line, p);
     }
 
     /** A meter at this share of the free room. */
     static MeterPlacement at(float x, float y, boolean line) {
-        return new MeterPlacement(x, y, line);
+        return new MeterPlacement(x, y, line, null);
     }
 
     /** The name of a place (or of CUSTOM) for the settings: for the line, the top and the bottom have no centre. */
@@ -153,11 +158,27 @@ final class MeterPlacement {
         return keepClear(at, width, height, room, buttons, gap);
     }
 
-    /** Puts a meter that lies at the top left of {@code screen} in its place. */
-    void put(View meter, View screen, List<float[]> buttons) {
+    /** Puts a meter laid out from the top left of {@code screen} in its place, and says so in the log when it moves. */
+    void put(View meter, View screen, List<float[]> buttons, String design) {
         float[] at = where(screen, meter.getWidth(), meter.getHeight(), buttons);
-        meter.setTranslationX(at[0]);
-        meter.setTranslationY(at[1]);
+        if (moveTo(meter, Math.round(at[0]), Math.round(at[1])))
+            Log.i("Meter", "meter: " + design + " at place " + name + " " + spot() + ", " + meter.getWidth() + "x" + meter.getHeight()
+                + " at " + Math.round(at[0]) + "," + Math.round(at[1]) + " on " + screen.getWidth() + "x" + screen.getHeight());
+    }
+
+    /**
+     * Lays the meter out at {@code left}, {@code top} by its margins; false if it was already there. Not with setX / setY or
+     * a translation: over the game's surface Android then draws it clipped to where the layout first put it (on the Pova 5
+     * a box in another place showed nothing). A new layout is only asked for when the place changes.
+     */
+    static boolean moveTo(View meter, int left, int top) {
+        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) meter.getLayoutParams();
+        if (lp.leftMargin == left && lp.topMargin == top) return false;
+        lp.leftMargin = left;
+        lp.topMargin = top;
+        lp.rightMargin = lp.bottomMargin = 0;
+        meter.setLayoutParams(lp);
+        return true;
     }
 
     float[] corner(float[] room, float width, float height) {
