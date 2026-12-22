@@ -2,8 +2,8 @@
 <!-- Step 37: Forgotten Sands Recompiled for Android (SDL activity around libmain.so). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.cleyvin.forgottensands"
-    android:versionCode="13"
-    android:versionName="1.4.8-mali.13">
+    android:versionCode="14"
+    android:versionName="1.4.8-mali.14">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
